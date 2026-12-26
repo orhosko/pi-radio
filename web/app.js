@@ -109,7 +109,7 @@ function fillLogo(box, st) {
     : st.name.split(/\s+/).map(w => [...w][0]).join('').slice(0, 3).toUpperCase();
   box.replaceChildren(letters);
   if (st && isWeb(st.favicon)) {
-    const img = el('img', { alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' });
+    const img = el('img', { alt: '', loading: box.id ? 'eager' : 'lazy', referrerPolicy: 'no-referrer' });
     img.onerror = () => img.remove();
     img.onload = () => { img.style.opacity = 1; }; // the letters show until then
     img.src = st.favicon;
@@ -203,8 +203,9 @@ function draw() {
 
   if (!sorting) list('favorites', saved.favorites, () => saved.favorites?.length ? saved.favorites.map(sortable)
     : [note('No favorites yet. Press the heart on a station you like.')]);
-  list('recent', [saved.history, saved.favorites], () => saved.history?.length
-    ? saved.history.map(p => item(p.station, line(when(p.at), p.station.country, tags(p.station)[0])))
+  const recent = (saved.history || []).filter(p => !isBlocked(p.station.stationuuid));
+  list('recent', [recent, saved.favorites], () => recent.length
+    ? recent.map(p => item(p.station, line(when(p.at), p.station.country, tags(p.station)[0])))
     : [note('Stations you play show up here.')]);
   list('blocked', saved.blocked, () => saved.blocked?.length ? saved.blocked.map(s => {
     const b = el('button', { className: 'side', textContent: 'Unblock' });
@@ -425,7 +426,25 @@ const tabs = [...$$('nav button')].map(b => b.dataset.tab);
 function goToTab(name) {
   if (name === tab) return scrollTo({ top: 0, behavior: 'smooth' });
   root.dataset.dir = tabs.indexOf(name) < tabs.indexOf(tab) ? 'back' : 'forward';
-  transition('tab', () => openTab(name));
+  const before = places();
+  transition('tab', () => {
+    openTab(name);
+    const after = places();
+    for (const part in after) {
+      const a = before[part], b = after[part];
+      root.style.setProperty(`--${part}-x`, a.x - b.x + 'px');
+      root.style.setProperty(`--${part}-y`, a.y - b.y + 'px');
+      root.style.setProperty(`--${part}-size`, a.width / b.width);
+    }
+  });
+}
+// Where the parts are that move when the tab changes. style.css moves them from
+// the old place to the new one by itself: the browser would also animate their
+// width and height, which is too much work for a phone.
+function places() {
+  const small = document.body.classList.contains('mini');
+  const at = s => $(s).getBoundingClientRect();
+  return { art: at(small ? '#mini-logo' : '#logo'), volume: at((small ? '#mini' : '#player') + ' .volume'), lower: at('#random'), ink: at('#ink') };
 }
 function openTab(name) {
   tab = name;

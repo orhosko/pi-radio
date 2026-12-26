@@ -1,5 +1,6 @@
 :root {
   color-scheme: dark;
+  --top: #5f1c44; /* top of every view, same as theme-color in index.html */
   --bg: #20101b; --ink: #fbeef5; --dim: #cfb6c4; --line: #432a39;
   --soft: #ffffff24; --plum: #5b344b; --pink: #ffb3d1; --on-pink: #33091f;
   --ease: cubic-bezier(.2, .8, .2, 1); --move: cubic-bezier(.4, 0, .2, 1);
@@ -7,10 +8,18 @@
 }
 * { box-sizing: border-box; min-width: 0; margin: 0; }
 [hidden] { display: none !important; }
+/* iOS colors its status bar with the background color of html and body. It is
+   the same in every view, or the bar would change before the page does. So body
+   has its dark color as an image, which does not count. */
+html { background: var(--top); }
+/* What shows behind the page when you pull it past its end on iOS. Fixed things
+   stay in place then. Plum only above the parts that move along at the top. */
+body::before { content: ""; position: fixed; z-index: -1; inset: -100px 0; background: var(--bg); pointer-events: none; }
+body:not(.compact)::before, body.settings::before { background: linear-gradient(var(--top), var(--top)) top / min(100%, 560px) 50% no-repeat var(--bg); }
 body {
   max-width: 560px; margin: 0 auto; min-height: 100dvh;
   padding-bottom: calc(24px + env(safe-area-inset-bottom));
-  background: var(--bg); color: var(--ink);
+  background: linear-gradient(var(--bg), var(--bg)); color: var(--ink);
   font: 16px/1.35 "Adwaita Sans", system-ui, -apple-system, Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
@@ -35,7 +44,7 @@ b { display: block; }
 .logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; opacity: 0; transition: opacity .25s; }
 .logo.big { width: 150px; height: 150px; margin: 6px auto 14px; border-radius: 26px; font-size: 44px; box-shadow: 0 14px 30px #0006; transition: box-shadow .2s; }
 
-#player { padding: calc(6px + env(safe-area-inset-top)) var(--side) 6px; background: linear-gradient(#7a2456, var(--bg)); text-align: center; }
+#player { padding: calc(6px + env(safe-area-inset-top)) var(--side) 6px; background: linear-gradient(var(--top), var(--bg)); text-align: center; }
 .bar { justify-content: space-between; font-size: 14px; }
 .bar button, #sleep { min-height: 44px; }
 #dot { width: 9px; height: 9px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
@@ -65,10 +74,10 @@ a { color: var(--pink); }
 #settings-open { margin-right: -11px; }
 body.settings { padding-top: 0; }
 body.settings > :not(#settings, #toast) { display: none !important; }
-#settings header { position: sticky; top: 0; z-index: 1; gap: 4px; padding: calc(8px + env(safe-area-inset-top)) var(--side) 8px 7px; background: #5f1c44; }
+#settings header { position: sticky; top: 0; z-index: 1; gap: 4px; padding: calc(8px + env(safe-area-inset-top)) var(--side) 8px 7px; background: var(--top); }
 #settings h1 { font-size: 21px; }
 
-#mini { position: fixed; z-index: 2; top: 0; left: 0; right: 0; max-width: 560px; margin: 0 auto; height: calc(112px + env(safe-area-inset-top)); padding: calc(8px + env(safe-area-inset-top)) var(--side) 0; background: #5f1c44; box-shadow: 0 4px 14px #0007; transition: box-shadow .2s; }
+#mini { position: fixed; z-index: 2; top: 0; left: 0; right: 0; max-width: 560px; margin: 0 auto; height: calc(112px + env(safe-area-inset-top)); padding: calc(8px + env(safe-area-inset-top)) var(--side) 0; background: var(--top); box-shadow: 0 4px 14px #0007; transition: box-shadow .2s; }
 #mini .volume { margin-top: 2px; }
 .round { width: 48px; padding: 0; flex: none; }
 body.compact { padding-top: calc(112px + env(safe-area-inset-top)); }
@@ -133,7 +142,6 @@ body:not(.compact) #mini { animation: drop .2s var(--ease); }
 [data-vt=fly].vt-new body:not(.mini) #logo, [data-vt=fly].vt-new body.mini #mini-logo { view-transition-name: art; }
 :is([data-vt=deal], [data-vt=fly]) :is(body:not(.mini) #name, body.mini #mini-name) { view-transition-name: title; }
 :is([data-vt=tab], [data-vt=deal], [data-vt=fly]) :is(body:not(.mini) #player .volume, body.mini #mini .volume) { view-transition-name: volume; }
-/* For tabs the two players are one panel that changes its height. */
 [data-vt=tab] :is(body:not(.mini) #player, body.mini #mini) { view-transition-name: panel; }
 [data-vt=tab] :is(#mini, .logo.big) { box-shadow: none; transition: none; }
 :is([data-vt=deal], [data-vt=fly]) #player .acts { view-transition-name: acts; }
@@ -141,6 +149,7 @@ body:not(.compact) #mini { animation: drop .2s var(--ease); }
 :is([data-vt=tab], [data-vt=details], [data-vt=deal], [data-vt=fly], [data-vt=list]) #random { view-transition-name: random; }
 :is([data-vt=tab], [data-vt=details], [data-vt=deal], [data-vt=fly], [data-vt=list]) nav { view-transition-name: tabs; }
 :is([data-vt=tab], [data-vt=details], [data-vt=deal], [data-vt=fly]) main { view-transition-name: content; }
+[data-vt=tab] main { min-height: 100vh; } /* a short list must cover the player as well */
 [data-vt=tab] #ink { view-transition-name: ink; }
 [data-vt=details] #details { view-transition-name: details; }
 
@@ -149,11 +158,32 @@ body:not(.compact) #mini { animation: drop .2s var(--ease); }
 ::view-transition-group(random), ::view-transition-group(tabs) { z-index: 1; }
 ::view-transition-group(title), ::view-transition-group(volume), ::view-transition-group(ink) { z-index: 3; }
 ::view-transition-group(art) { z-index: 4; }
-::view-transition-group(panel) { overflow: clip; background: #5f1c44; }
-::view-transition-old(panel), ::view-transition-new(panel) { animation-duration: .22s; }
 
-/* Tabs: the lists move the way you go. */
 ::view-transition-group(content) { overflow: clip; }
+
+/* Tabs: only moving, scaling and fading here, which the graphics chip does
+   alone. Everything has its new size from the start. The part below the player
+   slides over it like a sheet. The distances come from goToTab in app.js. */
+[data-vt=tab]::view-transition-group(*) { animation: none; }
+[data-vt=tab]::view-transition-image-pair(*) { isolation: auto; }
+[data-vt=tab]::view-transition-old(*), [data-vt=tab]::view-transition-new(*) { mix-blend-mode: normal; animation-name: none; }
+[data-vt=tab]::view-transition-old(root), [data-vt=tab]::view-transition-old(volume), [data-vt=tab]::view-transition-old(random),
+[data-vt=tab]::view-transition-old(tabs), [data-vt=tab]::view-transition-old(ink) { display: none; }
+[data-vt=tab]::view-transition-old(panel), [data-vt=tab]::view-transition-old(art) { z-index: 1; animation: vanish .2s linear both; }
+[data-vt=tab]::view-transition-group(content) { overflow: visible; z-index: 1; }
+[data-vt=tab]::view-transition-group(panel) { min-height: 100vh; background: var(--top); } /* one color down to the sheet */
+[data-vt=tab]::view-transition-image-pair(random), [data-vt=tab]::view-transition-image-pair(tabs), [data-vt=tab]::view-transition-image-pair(content) { background: var(--bg); animation: lower .34s var(--move) both; }
+[data-vt=tab]::view-transition-image-pair(content) { overflow: clip; }
+[data-vt=tab]::view-transition-image-pair(tabs) { box-shadow: 0 24px var(--bg); } /* the gap above the list */
+[data-vt=tab]::view-transition-image-pair(volume) { animation: volume .34s var(--move) both; }
+[data-vt=tab]::view-transition-image-pair(ink) { animation: ink .34s var(--move) both; }
+[data-vt=tab]::view-transition-image-pair(art) { transform-origin: 0 0; animation: art .34s var(--move) both; }
+@keyframes vanish { to { opacity: 0; } }
+@keyframes lower { from { translate: 0 var(--lower-y); } }
+@keyframes volume { from { translate: 0 var(--volume-y); } }
+@keyframes ink { from { translate: var(--ink-x) var(--ink-y); } }
+@keyframes art { from { translate: var(--art-x) var(--art-y); scale: var(--art-size); } }
+/* The lists move the way you go. */
 [data-vt=tab]::view-transition-old(content) { animation-name: go-left; }
 [data-vt=tab]::view-transition-new(content) { animation-name: from-right; }
 [data-vt=tab][data-dir=back]::view-transition-old(content) { animation-name: go-right; }
