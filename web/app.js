@@ -37,6 +37,68 @@ async function request(path, body) {
 }
 const send = (path, body = {}) => request(path, body).then(() => true, e => { toast(e.message); return false; });
 
+// --- view transitions ---
+
+// transition runs update and lets the browser animate from the old look to the
+// new one. style.css has the animations for every kind. Without support, or
+// when the phone asks for less motion, the page just changes.
+const root = document.documentElement;
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let running = null, waiting = false, missed = false; // missed: news came in while waiting
+function transition(kind, update) {
+  if (!document.startViewTransition || lessMotion.matches || document.hidden || sorting) {
+    waiting = false;
+    return update();
+  }
+  root.classList.remove('vt-new');
+  root.dataset.vt = kind;
+  if (kind === 'list') nameRows();
+  waiting = true;
+  const t = running = document.startViewTransition(() => {
+    waiting = false;
+    root.classList.add('vt-new');
+    update();
+    if (missed) draw();
+    missed = false;
+    if (kind === 'list') nameRows();
+  });
+  t.ready.catch(() => {}); // skipped, for example by the next one
+  t.finished.catch(() => {}).then(() => {
+    if (running !== t) return;
+    running = null;
+    delete root.dataset.vt;
+    root.classList.remove('vt-new');
+    for (const r of $$('.item')) r.style.viewTransitionName = '';
+  });
+}
+// Every row on screen gets a name of its own, so that it moves by itself.
+function nameRows() {
+  const used = new Set();
+  for (const r of $$('.item')) {
+    const b = r.getBoundingClientRect(), name = 'row-' + (r.dataset.id || '').replace(/[^\w-]/g, '');
+    const show = b.height && b.bottom > 0 && b.top < innerHeight && r.dataset.id && !used.has(name);
+    if (show) used.add(name);
+    r.style.viewTransitionName = show ? name : '';
+  }
+}
+// What kind of change is it from one state to the next, if any worth showing?
+function kindOfChange(old, next) {
+  const inSettings = !$('#settings').hidden, ids = list => (list || []).map(x => (x.station || x).stationuuid).join();
+  const id = next.now.station?.stationuuid;
+  if (!inSettings && id && id !== cardId) {
+    const from = flying && flying.id === id && flying.logo;
+    flying = null;
+    const b = from && from.isConnected && from.getBoundingClientRect();
+    if (!b || b.bottom < 0 || b.top > innerHeight) return 'deal';
+    from.style.viewTransitionName = 'art';
+    return 'fly';
+  }
+  const list = inSettings ? 'blocked' : { favorites: 'favorites', recent: 'history' }[tab];
+  return list && ids(old.saved[list]) !== ids(next.saved[list]) ? 'list' : '';
+}
+let cardId; // the station whose logo the player shows
+let flying = null; // the logo of the station that was tapped last
+
 // --- parts ---
 
 function fillLogo(box, st) {
@@ -64,7 +126,7 @@ function item(st, note, side) {
   const logo = el('span', { className: 'logo' });
   fillLogo(logo, st);
   const open = el('button', { className: 'plain' }, logo, el('span', { className: 'grow' }, el('b', { textContent: st.name }), el('small', { textContent: note })));
-  open.onclick = () => send('play', { id: st.stationuuid });
+  open.onclick = () => { flying = { id: st.stationuuid, logo }; send('play', { id: st.stationuuid }); };
   const row = el('div', { className: 'item' + (state.now.station?.stationuuid === st.stationuuid ? ' now' : '') }, open, side || heart(st));
   row.dataset.id = st.stationuuid;
   return row;
@@ -106,8 +168,12 @@ function draw() {
   $('#song').textContent = $('#mini-song').textContent = song;
   $('#meta span').textContent = st && line(st.country, st.language, tags(st).slice(0, 4).join(', '), sound(st)) || 'Details';
   $('#meta').hidden = !st;
-  fillLogo($('#logo'), st);
-  fillLogo($('#mini-logo'), st);
+  // While random is still choosing, the old logo stays, to be dealt away.
+  if (st || !active()) {
+    cardId = st?.stationuuid;
+    fillLogo($('#logo'), st);
+    fillLogo($('#mini-logo'), st);
+  }
   if (now.message && messageNo !== undefined && now.messageNo !== messageNo) toast(now.message);
   messageNo = now.messageNo;
 
@@ -180,8 +246,10 @@ function drawDetails() {
   $('#details').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, v)]));
 }
 $('#meta').onclick = () => {
-  $('#meta').ariaExpanded = $('#meta').ariaExpanded !== 'true';
-  drawDetails();
+  transition('details', () => {
+    $('#meta').ariaExpanded = $('#meta').ariaExpanded !== 'true';
+    drawDetails();
+  });
 };
 
 function drawResults() {
@@ -189,17 +257,19 @@ function drawResults() {
   const row = s => item(s, isBlocked(s.stationuuid) ? line('Blocked from random', s.country)
     : line(s.country, tags(s).slice(0, 2).join(', '), s.clickcount && s.clickcount.toLocaleString() + ' listens a day'));
   const group = (title, stations) => stations.length ? [el('h2', { textContent: title }), ...stations.map(row)] : [];
-  if (!query && tab === 'search') loadPopular();
+  loadPopular();
   list('results', [query, query ? results : popular, state.saved.favorites, state.saved.blocked, !!state.stations], () =>
     !state.stations ? [note('The station list is still loading.')]
       : !query ? popular ? [...group('Popular in Turkey', popular.turkey), ...group('Popular in the world', popular.world)] : []
         : results.length ? results.map(row) : [note('No station has this in its name.')]);
 }
-// Fetched once for every new version of the station list.
+// Fetched once for every new version of the station list, and before Search is
+// opened, so that the list is there when the page slides in.
 async function loadPopular() {
   if (!state.stations || popularOf === state.updated) return;
   popularOf = state.updated;
   try { popular = await request('popular'); } catch (e) { popularOf = ''; toast(e.message); return; }
+  await running?.finished.catch(() => {}); // never change a list while it moves
   drawResults();
 }
 
@@ -273,7 +343,7 @@ $('#add').onsubmit = async e => {
   if (!await send('custom', { name: $('#add-name').value, url: $('#add-url').value })) return;
   e.target.reset();
   openAdd(false);
-  openTab('favorites');
+  goToTab('favorites');
 };
 
 // --- ordering favorites ---
@@ -290,18 +360,20 @@ function sortable(st) {
     e.preventDefault();
     const rows = [...$('#favorites').children], from = rows.indexOf(row), to = from + step;
     if (to < 0 || to >= rows.length) return;
-    moveFavorite(rows, from, to);
-    $(`#favorites [data-id="${CSS.escape(st.stationuuid)}"] .grip`)?.focus();
+    moveFavorite(rows, from, to, () => transition('list', () => {
+      draw();
+      $(`#favorites [data-id="${CSS.escape(st.stationuuid)}"] .grip`)?.focus();
+    }));
   };
   return row;
 }
 
-async function moveFavorite(rows, from, to) {
+async function moveFavorite(rows, from, to, show = draw) {
   const ids = rows.map(r => r.dataset.id), before = state.saved.favorites;
   ids.splice(to, 0, ...ids.splice(from, 1));
   const place = s => { const i = ids.indexOf(s.stationuuid); return i < 0 ? ids.length : i; };
   state.saved.favorites = [...before].sort((a, b) => place(a) - place(b));
-  draw();
+  show();
   if (!await send('order', { ids })) {
     state.saved.favorites = before;
     draw();
@@ -349,8 +421,15 @@ function drag(e, row, grip) {
 
 // --- tabs and the small player ---
 
+const tabs = [...$$('nav button')].map(b => b.dataset.tab);
+function goToTab(name) {
+  if (name === tab) return scrollTo({ top: 0, behavior: 'smooth' });
+  root.dataset.dir = tabs.indexOf(name) < tabs.indexOf(tab) ? 'back' : 'forward';
+  transition('tab', () => openTab(name));
+}
 function openTab(name) {
   tab = name;
+  $('nav').style.setProperty('--tab', tabs.indexOf(tab));
   for (const b of $$('nav button')) b.className = b.dataset.tab === tab ? 'on' : '';
   for (const s of $$('main > section')) s.hidden = s.id !== tab;
   if (tab === 'search' && state) drawResults();
@@ -364,10 +443,11 @@ function layout() {
   const away = tab === 'favorites' && $('#player').getBoundingClientRect().bottom < 120;
   document.body.classList.toggle('compact', tab !== 'favorites');
   $('#mini').hidden = tab === 'favorites' && !away;
+  document.body.classList.toggle('mini', !$('#mini').hidden);
 }
 addEventListener('scroll', layout, { passive: true });
-for (const b of $$('nav button')) b.onclick = () => openTab(b.dataset.tab);
-$('#mini-open').onclick = () => openTab('favorites');
+for (const b of $$('nav button')) b.onclick = () => goToTab(b.dataset.tab);
+$('#mini-open').onclick = () => goToTab('favorites');
 
 // Settings is a page of its own, with an address, so that the back button of
 // the phone closes it.
@@ -376,11 +456,18 @@ function showSettings() {
   const open = location.hash === '#/settings';
   if (open === !$('#settings').hidden) return;
   if (open) { scrollBefore = scrollY; loadDevices(); }
-  $('#settings').hidden = !open;
-  document.body.classList.toggle('settings', open);
-  scrollTo(0, open ? 0 : scrollBefore);
-  layout();
+  const show = () => {
+    $('#settings').hidden = !open;
+    document.body.classList.toggle('settings', open);
+    scrollTo(0, open ? 0 : scrollBefore);
+    layout();
+  };
+  if (swiped) show(); // the browser has already slid the page itself
+  else transition(open ? 'open' : 'close', show);
+  swiped = false;
 }
+let swiped = false;
+addEventListener('popstate', e => { swiped = !!e.hasUAVisualTransition; });
 $('#settings-open').onclick = $('#speaker').onclick = () => { settingsOpened = true; location.hash = '/settings'; };
 $('#settings-close').onclick = () => {
   if (settingsOpened) history.back();
@@ -395,8 +482,12 @@ showSettings();
 const events = new EventSource('api/events');
 events.onmessage = e => {
   if (state === null || $('#toast').textContent === lost) $('#toast').hidden = true;
+  const old = state;
   state = JSON.parse(e.data);
-  draw();
+  if (waiting) { missed = true; return; } // the transition about to start draws it
+  const kind = old && !sorting && kindOfChange(old, state);
+  if (kind) transition(kind, draw);
+  else draw();
 };
 const lost = 'No connection to the Pi. Trying again…';
 events.onerror = () => {
