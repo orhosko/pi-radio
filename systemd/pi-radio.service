@@ -1,0 +1,11 @@
+[Unit]
+Description=Internet radio on the Bluetooth speaker
+After=pipewire.service wireplumber.service
+
+[Service]
+ExecStart=%h/opt/pi-radio
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
