@@ -115,6 +115,18 @@ func (c *Catalog) Random(where string, all bool, skip func(*Station) bool) (Stat
 	return Station{}, false
 }
 
+// Popular gives the most listened stations of "turkey" or "world".
+func (c *Catalog) Popular(where string, limit int) []Station {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	pool := c.pools[where]
+	top := []Station{}
+	for _, i := range pool[:min(limit, len(pool))] {
+		top = append(top, c.all[i])
+	}
+	return top
+}
+
 // Search finds stations whose name has every word of the query.
 func (c *Catalog) Search(query string, limit int) []Station {
 	words := strings.Fields(fold(query))

@@ -63,6 +63,7 @@ type Now struct {
 	Station   *Station          `json:"station"`
 	Origin    string            `json:"origin"` // "turkey" or "world" after random, else ""
 	Message   string            `json:"message"`
+	MessageNo int               `json:"messageNo"` // grows, so that the page sees the same message twice
 	Live      map[string]string `json:"live"`
 	SleepAt   *time.Time        `json:"sleepAt"`
 	SpeakerOn bool              `json:"speakerOn"`
@@ -244,6 +245,9 @@ func (r *Radio) Stop() {
 // setStopped needs mu.
 func (r *Radio) setStopped(message string) {
 	r.now.Status, r.now.Message, r.now.Live = Stopped, message, nil
+	if message != "" {
+		r.now.MessageNo++
+	}
 	r.clearSleep()
 	r.changed()
 }
@@ -286,6 +290,7 @@ func (r *Radio) fail(ctx context.Context, message string) {
 	defer r.mu.Unlock()
 	if ctx.Err() == nil {
 		r.now.Status, r.now.Message, r.now.Live = Failed, message, nil
+		r.now.MessageNo++
 		r.changed()
 	}
 }
@@ -585,6 +590,26 @@ func (r *Radio) Favorite(id string, on bool) error {
 	r.saved.Favorites = toggle(r.saved.Favorites, st, on)
 	r.changedSaved()
 	return nil
+}
+
+// OrderFavorites puts the favorites in the order of ids. Favorites that are
+// not in ids, such as one just added on another phone, stay at the end.
+func (r *Radio) OrderFavorites(ids []string) {
+	place := map[string]int{}
+	for i, id := range ids {
+		place[id] = i
+	}
+	at := func(s Station) int {
+		if i, ok := place[s.ID]; ok {
+			return i
+		}
+		return len(ids)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.saved.Favorites = slices.Clone(r.saved.Favorites)
+	slices.SortStableFunc(r.saved.Favorites, func(a, b Station) int { return at(a) - at(b) })
+	r.changedSaved()
 }
 
 // Block keeps a station out of random. If random is playing it right now,

@@ -14,14 +14,15 @@ var webFiles embed.FS
 
 // command is the body of every POST; each address uses the fields it needs.
 type command struct {
-	ID      string `json:"id"`
-	On      bool   `json:"on"`
-	Where   string `json:"where"`
-	Volume  int    `json:"volume"`
-	Minutes int    `json:"minutes"`
-	Name    string `json:"name"`
-	URL     string `json:"url"`
-	MAC     string `json:"mac"`
+	ID      string   `json:"id"`
+	IDs     []string `json:"ids"`
+	On      bool     `json:"on"`
+	Where   string   `json:"where"`
+	Volume  int      `json:"volume"`
+	Minutes int      `json:"minutes"`
+	Name    string   `json:"name"`
+	URL     string   `json:"url"`
+	MAC     string   `json:"mac"`
 }
 
 func newServer(r *Radio) http.Handler {
@@ -39,6 +40,9 @@ func newServer(r *Radio) http.Handler {
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, req *http.Request) { events(r, w, req) })
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, req *http.Request) {
 		reply(w, r.catalog.Search(req.URL.Query().Get("q"), 60), nil)
+	})
+	mux.HandleFunc("GET /api/popular", func(w http.ResponseWriter, req *http.Request) {
+		reply(w, map[string][]Station{"turkey": r.catalog.Popular("turkey", 10), "world": r.catalog.Popular("world", 10)}, nil)
 	})
 	mux.HandleFunc("GET /api/devices", func(w http.ResponseWriter, req *http.Request) {
 		list, err := r.speaker.Paired(req.Context())
@@ -63,6 +67,7 @@ func newServer(r *Radio) http.Handler {
 	post("mode", func(_ *http.Request, c command) error { r.SetAllRadios(c.On); return nil })
 	post("sleep", func(_ *http.Request, c command) error { return r.Sleep(c.Minutes) })
 	post("favorite", func(_ *http.Request, c command) error { return r.Favorite(c.ID, c.On) })
+	post("order", func(_ *http.Request, c command) error { r.OrderFavorites(c.IDs); return nil })
 	post("block", func(_ *http.Request, c command) error { return r.Block(c.ID, c.On) })
 	post("custom", func(_ *http.Request, c command) error { return r.AddCustom(c.Name, c.URL) })
 	post("speaker", func(req *http.Request, c command) error { return r.ChooseSpeaker(req.Context(), c.MAC) })

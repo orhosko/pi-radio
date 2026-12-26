@@ -223,6 +223,22 @@ func TestSavedAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestOrderFavorites(t *testing.T) {
+	r, _, _ := newTest(t)
+	for _, id := range []string{"TR-1", "TR-2", "TR-3", "TR-4"} {
+		r.Favorite(id, true)
+	}
+	r.OrderFavorites([]string{"TR-3", "gone", "TR-1", "TR-2"})
+	var got []string
+	for _, s := range r.saved.Favorites {
+		got = append(got, s.ID)
+	}
+	if strings.Join(got, " ") != "TR-3 TR-1 TR-2 TR-4" {
+		t.Fatalf("got %v", got)
+	}
+	r.Flush()
+}
+
 func TestCatalog(t *testing.T) {
 	c := NewCatalog(filepath.Join(t.TempDir(), "s.gz"))
 	list := testStations(4000)
@@ -232,6 +248,13 @@ func TestCatalog(t *testing.T) {
 		if got := len(c.pools[name]); got != want {
 			t.Errorf("%s has %d stations, want %d", name, got, want)
 		}
+	}
+	top := c.Popular("turkey", 10)
+	if len(top) != 10 || top[0].ID != "TR-3999" || top[9].ID != "TR-3990" {
+		t.Errorf("popular is %+v", top)
+	}
+	if got := NewCatalog("").Popular("world", 10); got == nil || len(got) != 0 {
+		t.Errorf("popular without a list is %v", got)
 	}
 	for _, q := range []string{"türkü", "turku trt", "ISIK", "ışık"} {
 		if got := c.Search(q, 10); len(got) != 1 {

@@ -1,7 +1,7 @@
 'use strict';
 const $ = s => document.querySelector(s);
 const $$ = s => document.querySelectorAll(s);
-let state = null, tab = 'favorites', results = [], devices = null, devicesError = '';
+let state = null, tab = 'favorites', results = [], popular = null, popularOf = '', devices = null, devicesError = '';
 
 // Text from stations is only ever set as text, never as HTML.
 function el(tag, props = {}, ...children) {
@@ -18,13 +18,14 @@ function icon(name) {
 }
 const isWeb = u => /^https?:\/\//i.test(u || '');
 
-let toastTimer;
+let toastTimer, messageNo; // the last message of the radio that was shown
 function toast(text) {
   $('#toast').textContent = text;
   $('#toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 5000);
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 6000);
 }
+$('#toast').onclick = () => { $('#toast').hidden = true; };
 async function request(path, body) {
   let res;
   try {
@@ -48,6 +49,7 @@ function fillLogo(box, st) {
   if (st && isWeb(st.favicon)) {
     const img = el('img', { alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' });
     img.onerror = () => img.remove();
+    img.onload = () => { img.style.opacity = 1; }; // the letters show until then
     img.src = st.favicon;
     box.append(img);
   }
@@ -63,7 +65,9 @@ function item(st, note, side) {
   fillLogo(logo, st);
   const open = el('button', { className: 'plain' }, logo, el('span', { className: 'grow' }, el('b', { textContent: st.name }), el('small', { textContent: note })));
   open.onclick = () => send('play', { id: st.stationuuid });
-  return el('div', { className: 'item' + (state.now.station?.stationuuid === st.stationuuid ? ' now' : '') }, open, side || heart(st));
+  const row = el('div', { className: 'item' + (state.now.station?.stationuuid === st.stationuuid ? ' now' : '') }, open, side || heart(st));
+  row.dataset.id = st.stationuuid;
+  return row;
 }
 function heart(st) {
   const on = isFav(st.stationuuid);
@@ -100,11 +104,12 @@ function draw() {
   const song = { connecting: 'Connecting to the speaker…', loading: 'Starting…', playing: now.live?.song || 'Playing', error: 'Not playing', stopped: st ? 'Not playing' : 'Pick a station or press a random button' }[now.status];
   $('#name').textContent = $('#mini-name').textContent = name;
   $('#song').textContent = $('#mini-song').textContent = song;
-  $('#meta').textContent = st ? line(st.country, st.language, tags(st).slice(0, 4).join(', '), sound(st)) : '';
+  $('#meta span').textContent = st && line(st.country, st.language, tags(st).slice(0, 4).join(', '), sound(st)) || 'Details';
+  $('#meta').hidden = !st;
   fillLogo($('#logo'), st);
   fillLogo($('#mini-logo'), st);
-  $('#message').textContent = now.message;
-  $('#message').hidden = !now.message;
+  if (now.message && messageNo !== undefined && now.messageNo !== messageNo) toast(now.message);
+  messageNo = now.messageNo;
 
   $('#dot').className = now.speakerOn && saved.speaker ? 'on' : '';
   $('#speaker-name').textContent = !saved.speaker ? 'Choose a speaker' : now.speakerOn ? saved.speaker.name : saved.speaker.name + ', off';
@@ -122,11 +127,15 @@ function draw() {
   $('#fav').ariaPressed = !!(st && isFav(st.stationuuid));
   $('#block span').textContent = st && isBlocked(st.stationuuid) ? 'Unblock' : 'Don’t recommend';
   if (!dragging) showVolume(saved.volume);
-  $('#popular').className = saved.allRadios ? '' : 'on';
-  $('#all').className = saved.allRadios ? 'on' : '';
+  for (const [id, on] of [['#popular', !saved.allRadios], ['#all', saved.allRadios]]) {
+    $(id).className = on ? 'plain on' : 'plain';
+    $(id).ariaPressed = on;
+  }
+  $('#mode-open').className = saved.allRadios ? 'on' : '';
+  $('#mode-open').ariaLabel = 'Random picks from: ' + (saved.allRadios ? 'All radios' : 'Popular');
   drawDetails();
 
-  list('favorites', saved.favorites, () => saved.favorites?.length ? saved.favorites.map(s => item(s, about(s)))
+  if (!sorting) list('favorites', saved.favorites, () => saved.favorites?.length ? saved.favorites.map(sortable)
     : [note('No favorites yet. Press the heart on a station you like.')]);
   list('recent', [saved.history, saved.favorites], () => saved.history?.length
     ? saved.history.map(p => item(p.station, line(when(p.at), p.station.country, tags(p.station)[0])))
@@ -140,18 +149,19 @@ function draw() {
   drawDevices();
   $('#list-info').textContent = state.stations
     ? `${state.stations.toLocaleString()} stations from Radio Browser, updated ${when(state.updated)}.`
-    : 'The station list is still loading.';
+    : ''; // the results say that it is loading
 }
 
 function drawSleep() {
   const at = state?.now.sleepAt;
-  $('#sleep-text').textContent = at ? `Stops in ${Math.max(1, Math.ceil((new Date(at) - Date.now()) / 60000))} min` : 'Sleep timer';
+  $('#sleep-text').textContent = at ? Math.max(1, Math.ceil((new Date(at) - Date.now()) / 60000)) + ' min' : 'Sleep timer';
 }
 
 function drawDetails() {
   const { station: st, live } = state.now;
-  $('#details').hidden = !st;
-  if (!st || !$('#details').open) return;
+  const open = !!st && $('#meta').ariaExpanded === 'true';
+  $('#details').hidden = !open;
+  if (!open) return;
   const link = u => isWeb(u) ? el('a', { href: u, target: '_blank', rel: 'noopener noreferrer', textContent: u }) : u;
   const date = d => d && !d.startsWith('0001') ? new Date(d).toLocaleString() : '';
   const number = n => n?.toLocaleString();
@@ -167,17 +177,30 @@ function drawDetails() {
   const key = JSON.stringify([st, live]);
   if (shown.details === key) return;
   shown.details = key;
-  $('#details dl').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, v)]));
+  $('#details').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, v)]));
 }
-$('#details').ontoggle = () => state && drawDetails();
+$('#meta').onclick = () => {
+  $('#meta').ariaExpanded = $('#meta').ariaExpanded !== 'true';
+  drawDetails();
+};
 
 function drawResults() {
   const query = $('#query').value.trim();
-  list('results', [query, results, state.saved.favorites, state.saved.blocked, !!state.stations], () =>
-    !query ? [] : !state.stations ? [note('The station list is still loading.')]
-      : results.length ? results.map(s => item(s, isBlocked(s.stationuuid) ? line('Blocked from random', s.country)
-        : line(s.country, tags(s).slice(0, 2).join(', '), s.clickcount && s.clickcount.toLocaleString() + ' listens a day')))
-        : [note('No station has this in its name.')]);
+  const row = s => item(s, isBlocked(s.stationuuid) ? line('Blocked from random', s.country)
+    : line(s.country, tags(s).slice(0, 2).join(', '), s.clickcount && s.clickcount.toLocaleString() + ' listens a day'));
+  const group = (title, stations) => stations.length ? [el('h2', { textContent: title }), ...stations.map(row)] : [];
+  if (!query && tab === 'search') loadPopular();
+  list('results', [query, query ? results : popular, state.saved.favorites, state.saved.blocked, !!state.stations], () =>
+    !state.stations ? [note('The station list is still loading.')]
+      : !query ? popular ? [...group('Popular in Turkey', popular.turkey), ...group('Popular in the world', popular.world)] : []
+        : results.length ? results.map(row) : [note('No station has this in its name.')]);
+}
+// Fetched once for every new version of the station list.
+async function loadPopular() {
+  if (!state.stations || popularOf === state.updated) return;
+  popularOf = state.updated;
+  try { popular = await request('popular'); } catch (e) { popularOf = ''; toast(e.message); return; }
+  drawResults();
 }
 
 function drawDevices() {
@@ -205,8 +228,10 @@ async function loadDevices() {
 for (const b of $$('.toggle')) b.onclick = () => state && send(active() ? 'stop' : 'resume');
 $('#fav').onclick = () => { const id = state.now.station.stationuuid; send('favorite', { id, on: !isFav(id) }); };
 $('#block').onclick = () => { const id = state.now.station.stationuuid; send('block', { id, on: !isBlocked(id) }); };
-$('#popular').onclick = () => send('mode', { on: false });
-$('#all').onclick = () => send('mode', { on: true });
+$('#mode-open').onclick = () => $('#mode').showModal();
+$('#mode').onclick = e => { if (e.target === e.currentTarget) e.target.close(); }; // a tap beside the sheet
+$('#popular').onclick = () => { send('mode', { on: false }); $('#mode').close(); };
+$('#all').onclick = () => { send('mode', { on: true }); $('#mode').close(); };
 for (const b of $$('[data-where]')) b.onclick = () => send('random', { where: b.dataset.where });
 $('#sleep-pick').onchange = e => { if (e.target.value !== '') send('sleep', { minutes: +e.target.value }); e.target.value = ''; };
 setInterval(drawSleep, 10000);
@@ -237,13 +262,90 @@ $('#query').oninput = () => {
     if (state) drawResults();
   }, 250);
 };
-$('#add form').onsubmit = async e => {
+function openAdd(open) {
+  $('#add').hidden = !open;
+  $('#add-open').ariaExpanded = open;
+  if (open) $('#add-name').focus();
+}
+$('#add-open').onclick = () => openAdd($('#add').hidden);
+$('#add').onsubmit = async e => {
   e.preventDefault();
   if (!await send('custom', { name: $('#add-name').value, url: $('#add-url').value })) return;
   e.target.reset();
-  $('#add').open = false;
+  openAdd(false);
   openTab('favorites');
 };
+
+// --- ordering favorites ---
+
+let sorting = false;
+function sortable(st) {
+  const row = item(st, about(st));
+  const grip = el('button', { className: 'grip', ariaLabel: 'Move ' + st.name + ', with the arrow keys' }, icon('grip'));
+  row.prepend(grip);
+  grip.onpointerdown = e => { if (e.button === 0 && !sorting) drag(e, row, grip); };
+  grip.onkeydown = e => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const rows = [...$('#favorites').children], from = rows.indexOf(row), to = from + step;
+    if (to < 0 || to >= rows.length) return;
+    moveFavorite(rows, from, to);
+    $(`#favorites [data-id="${CSS.escape(st.stationuuid)}"] .grip`)?.focus();
+  };
+  return row;
+}
+
+async function moveFavorite(rows, from, to) {
+  const ids = rows.map(r => r.dataset.id), before = state.saved.favorites;
+  ids.splice(to, 0, ...ids.splice(from, 1));
+  const place = s => { const i = ids.indexOf(s.stationuuid); return i < 0 ? ids.length : i; };
+  state.saved.favorites = [...before].sort((a, b) => place(a) - place(b));
+  draw();
+  if (!await send('order', { ids })) {
+    state.saved.favorites = before;
+    draw();
+  }
+}
+
+function drag(e, row, grip) {
+  const box = $('#favorites'), rows = [...box.children], from = rows.indexOf(row);
+  const height = row.offsetHeight, startY = e.clientY + scrollY;
+  let y = e.clientY, to = from, frame;
+  e.preventDefault();
+  sorting = true;
+  grip.setPointerCapture(e.pointerId);
+  box.classList.add('sorting');
+  row.classList.add('held');
+
+  const step = () => {
+    // Near an edge the page scrolls along; the small player covers the top.
+    const top = $('#mini').hidden ? 50 : 150, bottom = innerHeight - 60;
+    if (y < top) scrollBy(0, -Math.min(14, (top - y) / 5));
+    else if (y > bottom) scrollBy(0, Math.min(14, (y - bottom) / 5));
+    const dy = Math.max(-from * height, Math.min((rows.length - 1 - from) * height, y + scrollY - startY));
+    row.style.transform = `translateY(${dy}px)`;
+    to = from + Math.round(dy / height);
+    rows.forEach((r, i) => {
+      if (r !== row) r.style.transform = i > from && i <= to ? `translateY(${-height}px)` : i < from && i >= to ? `translateY(${height}px)` : '';
+    });
+    frame = requestAnimationFrame(step);
+  };
+  const end = drop => {
+    cancelAnimationFrame(frame);
+    grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+    box.classList.remove('sorting');
+    row.classList.remove('held');
+    for (const r of rows) r.style.transform = '';
+    sorting = false;
+    if (drop && to !== from) moveFavorite(rows, from, to);
+    else draw(); // shows what arrived in the meantime
+  };
+  grip.onpointermove = m => { y = m.clientY; };
+  grip.onpointerup = m => { y = m.clientY; end(true); };
+  grip.onpointercancel = () => end(false);
+  frame = requestAnimationFrame(step);
+}
 
 // --- tabs and the small player ---
 
@@ -251,7 +353,7 @@ function openTab(name) {
   tab = name;
   for (const b of $$('nav button')) b.className = b.dataset.tab === tab ? 'on' : '';
   for (const s of $$('main > section')) s.hidden = s.id !== tab;
-  if (tab === 'settings') loadDevices();
+  if (tab === 'search' && state) drawResults();
   $('#player').hidden = tab !== 'favorites';
   scrollTo(0, 0);
   layout();
@@ -266,8 +368,27 @@ function layout() {
 addEventListener('scroll', layout, { passive: true });
 for (const b of $$('nav button')) b.onclick = () => openTab(b.dataset.tab);
 $('#mini-open').onclick = () => openTab('favorites');
-$('#speaker').onclick = () => openTab('settings');
+
+// Settings is a page of its own, with an address, so that the back button of
+// the phone closes it.
+let settingsOpened = false, scrollBefore = 0;
+function showSettings() {
+  const open = location.hash === '#/settings';
+  if (open === !$('#settings').hidden) return;
+  if (open) { scrollBefore = scrollY; loadDevices(); }
+  $('#settings').hidden = !open;
+  document.body.classList.toggle('settings', open);
+  scrollTo(0, open ? 0 : scrollBefore);
+  layout();
+}
+$('#settings-open').onclick = $('#speaker').onclick = () => { settingsOpened = true; location.hash = '/settings'; };
+$('#settings-close').onclick = () => {
+  if (settingsOpened) history.back();
+  else location.replace('#/'); // the page was opened right on Settings
+};
+addEventListener('hashchange', showSettings);
 openTab('favorites');
+showSettings();
 
 // --- live state ---
 

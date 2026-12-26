@@ -17,6 +17,13 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></symbol>
   <symbol id="i-random" viewBox="0 0 24 24"><path d="M4 7h3l10 10h3M4 17h3l3-3M14 10l3-3h3M18 5l2 2-2 2M18 15l2 2-2 2"/></symbol>
   <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M17 9a4 4 0 0 1 0 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 6h18M6.5 12h11M10.5 18h3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="i-find" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
 </svg>
 
@@ -33,62 +40,71 @@
 
 <header id="player">
   <div class="row bar">
-    <button id="speaker" class="row plain"><i id="dot"></i><span id="speaker-name"></span></button>
     <label class="row" id="sleep"><svg><use href="#i-moon"/></svg><span id="sleep-text">Sleep timer</span>
       <select id="sleep-pick" aria-label="Sleep timer">
         <option value="">Stop the radio after…</option><option value="0">Off</option>
         <option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option>
         <option value="60">1 hour</option><option value="90">1½ hours</option><option value="120">2 hours</option>
       </select></label>
+    <span class="row right">
+      <button id="speaker" class="row plain"><i id="dot"></i><span id="speaker-name"></span></button>
+      <button id="settings-open" class="plain" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
+    </span>
   </div>
   <div class="logo big" id="logo"></div>
   <h1 id="name"></h1>
   <p id="song"></p>
-  <p id="meta"></p>
-  <p id="message" role="alert" hidden></p>
+  <button id="meta" class="plain" aria-expanded="false" aria-controls="details"><span></span><svg><use href="#i-down"/></svg></button>
   <div class="row acts">
     <button class="main toggle grow"></button>
     <button id="fav" class="soft" aria-label="Favorite"><svg><use href="#i-heart"/></svg></button>
     <button id="block" class="soft"><svg><use href="#i-ban"/></svg><span></span></button>
   </div>
   <label class="row volume"><svg><use href="#i-volume"/></svg><input type="range" min="0" max="100" aria-label="Volume"><output></output></label>
-  <details id="details"><summary>Details</summary><dl></dl></details>
+  <dl id="details" hidden></dl>
 </header>
 
 <section id="random">
-  <div class="seg" role="group" aria-label="Random picks from">
-    <button id="popular">Popular</button><button id="all">All radios</button>
-  </div>
   <div class="row two">
     <button data-where="turkey"><svg><use href="#i-random"/></svg>Turkey</button>
     <button data-where="world"><svg><use href="#i-random"/></svg>World</button>
+    <button id="mode-open" aria-haspopup="dialog"><svg><use href="#i-filter"/></svg></button>
   </div>
 </section>
 
 <nav>
   <button data-tab="favorites">Favorites</button><button data-tab="search">Search</button>
-  <button data-tab="recent">Recent</button><button data-tab="settings">Settings</button>
+  <button data-tab="recent">Recent</button>
 </nav>
 
 <main>
   <section id="favorites"></section>
   <section id="search" hidden>
-    <label class="row field"><svg><use href="#i-find"/></svg><input id="query" type="search" placeholder="Station name" aria-label="Station name" autocomplete="off"></label>
-    <div id="results"></div>
-    <details id="add"><summary>Add a station by its address</summary>
-      <form>
+    <div class="row finder"><label class="row field grow"><svg><use href="#i-find"/></svg><input id="query" type="search" placeholder="Station name" aria-label="Station name" autocomplete="off"></label>
+      <button id="add-open" class="round" aria-label="Add a station by its address" aria-expanded="false" aria-controls="add"><svg><use href="#i-plus"/></svg></button></div>
+    <small id="list-info"></small>
+    <form id="add" hidden>
+        <b>Add a station by its address</b>
         <label>Name<input id="add-name" required maxlength="100" autocomplete="off"></label>
         <label>Stream address<input id="add-url" type="url" required placeholder="https://" autocomplete="off"></label>
         <button class="main">Add to favorites</button>
-      </form></details>
+    </form>
+    <div id="results"></div>
   </section>
   <section id="recent" hidden></section>
-  <section id="settings" hidden>
-    <h2>Speaker</h2><div id="devices"></div>
-    <h2>Blocked from random</h2><div id="blocked"></div>
-    <h2>Station list</h2><p class="note" id="list-info"></p>
-  </section>
 </main>
+
+<section id="settings" hidden>
+  <header class="row"><button id="settings-close" class="plain" aria-label="Back"><svg><use href="#i-back"/></svg></button><h1>Settings</h1></header>
+  <h2>Speaker</h2><div id="devices"></div>
+  <h2>Blocked from random</h2><div id="blocked"></div>
+</section>
+
+<dialog id="mode" aria-labelledby="mode-title">
+  <h2 id="mode-title">Random picks from</h2>
+  <button id="popular" class="plain"><span class="grow"><b>Popular</b><small>Stations many people listen to</small></span><svg><use href="#i-check"/></svg></button>
+  <button id="all" class="plain"><span class="grow"><b>All radios</b><small>Every working station, with more surprises</small></span><svg><use href="#i-check"/></svg></button>
+</dialog>
 <div id="toast" role="alert" hidden></div>
 <script src="app.js"></script>
 </body>
