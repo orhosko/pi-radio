@@ -20,7 +20,11 @@ type Device struct {
 
 var macPattern = regexp.MustCompile(`^([0-9A-F]{2}:){5}[0-9A-F]{2}$`)
 
-// Bluetooth controls speakers through bluetoothctl.
+// builtIn stands in for the address of the computer's own speaker.
+const builtIn = "built-in"
+
+// Bluetooth controls speakers through bluetoothctl. The computer's own speaker
+// is one more device in its list, and is always connected.
 type Bluetooth struct {
 	audioDevice string // fixed mpv device, or "" to find the speaker's own
 }
@@ -53,21 +57,29 @@ func parseDevices(out string) []Device {
 	return list
 }
 
-// Paired lists the paired devices.
+// Paired lists the paired devices, and the built-in speaker if there is one.
 func (b *Bluetooth) Paired(ctx context.Context) ([]Device, error) {
+	own := make(chan bool, 1)
+	go func() { own <- findBuiltIn(mpvDevices(ctx)) != "" }()
 	out, err := bluetoothctl(ctx, 5*time.Second, "devices", "Paired")
-	if err != nil {
-		return nil, fmt.Errorf("could not list the paired devices: %w", err)
-	}
 	list := parseDevices(out)
 	for i := range list {
 		list[i].Connected, _ = b.Connected(ctx, list[i].MAC)
+	}
+	if <-own {
+		list = append(list, Device{MAC: builtIn, Name: "Built-in speaker", Connected: true})
+	}
+	if err != nil && len(list) == 0 {
+		return nil, fmt.Errorf("could not list the paired devices: %w", err)
 	}
 	return list, nil
 }
 
 // Connected says whether the device is connected. An error means unknown.
 func (b *Bluetooth) Connected(ctx context.Context, mac string) (bool, error) {
+	if mac == builtIn {
+		return true, nil
+	}
 	out, err := bluetoothctl(ctx, 5*time.Second, "info", mac)
 	switch {
 	case strings.Contains(out, "Connected: yes"):
@@ -83,6 +95,12 @@ func (b *Bluetooth) Connected(ctx context.Context, mac string) (bool, error) {
 // Ensure connects the speaker when needed, and returns the mpv audio device
 // that plays on it.
 func (b *Bluetooth) Ensure(ctx context.Context, d Device) (string, error) {
+	if d.MAC == builtIn {
+		if dev := findBuiltIn(mpvDevices(ctx)); dev != "" {
+			return dev, nil
+		}
+		return "", errors.New("The built-in speaker is gone. Check the PipeWire setup in the README.")
+	}
 	on, err := b.Connected(ctx, d.MAC)
 	if !on {
 		_, connectErr := bluetoothctl(ctx, 20*time.Second, "connect", d.MAC)
@@ -126,6 +144,21 @@ func findAudioDevice(list, mac string) string {
 		_, rest, ok := strings.Cut(line, "'")
 		name, _, ok2 := strings.Cut(rest, "'")
 		if ok && ok2 && strings.Contains(strings.ToUpper(strings.ReplaceAll(name, ":", "_")), want) {
+			return name
+		}
+	}
+	return ""
+}
+
+// findBuiltIn finds a sound output of the computer itself, such as
+// 'pipewire/alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink'. Screens do not
+// count.
+func findBuiltIn(list string) string {
+	for line := range strings.Lines(list) {
+		_, rest, _ := strings.Cut(line, "'")
+		name, about, ok := strings.Cut(rest, "'")
+		own := strings.HasPrefix(name, "pipewire/alsa_output.") || strings.HasPrefix(name, "pulse/alsa_output.")
+		if ok && own && !strings.Contains(strings.ToLower(name+about), "hdmi") {
 			return name
 		}
 	}

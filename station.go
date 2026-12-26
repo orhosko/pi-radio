@@ -1,7 +1,9 @@
 package main
 
 import (
+	"html"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -69,6 +71,19 @@ func fold(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// Only codes that end in a semicolon, so that addresses such as ?a=1&copy=2
+// stay as they are.
+var htmlCode = regexp.MustCompile(`&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);`)
+
+// decodeHTML turns codes that some stations send into the letters they stand
+// for: "G&ouml;k&ccedil;eada" is "Gökçeada". Some encode twice.
+func decodeHTML(s string) string {
+	for range 2 {
+		s = htmlCode.ReplaceAllStringFunc(s, html.UnescapeString)
+	}
+	return s
 }
 
 // turkishLetters undoes the six letters that go wrong when Turkish text is

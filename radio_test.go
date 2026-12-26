@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -286,6 +287,13 @@ func TestParsing(t *testing.T) {
 	if got := findAudioDevice(help, "11:22:33:44:55:66"); got != "" {
 		t.Fatalf("got %q", got)
 	}
+	if got := findBuiltIn(help); got != "" { // only a screen and a Bluetooth speaker
+		t.Fatalf("got %q", got)
+	}
+	laptop := "  'auto' (Autoselect device)\n  'pipewire' (Default (pipewire))\n  'pipewire/alsa_output.pci.HiFi__HDMI1__sink' (HD Audio)\n  'pipewire/alsa_output.pci.HiFi__Speaker__sink' (HD Audio Speaker)\n"
+	if got := findBuiltIn(laptop); got != "pipewire/alsa_output.pci.HiFi__Speaker__sink" {
+		t.Fatalf("got %q", got)
+	}
 }
 
 func TestTurkishLetters(t *testing.T) {
@@ -302,6 +310,24 @@ func TestTurkishLetters(t *testing.T) {
 		live := map[string]string{"song": broken}
 		if c.st.fixLive(live); live["song"] != c.want {
 			t.Errorf("%+v: got %q", c.st, live["song"])
+		}
+	}
+}
+
+func TestSongTitle(t *testing.T) {
+	for sent, want := range map[string]string{
+		"Lady (Lyrics)Radyo G&ouml;k&ccedil;eada":  "Lady (Lyrics)Radyo Gökçeada",
+		"Guns N&amp;#039; Roses &amp; R&B &copy=1": "Guns N' Roses & R&B &copy=1",
+		"Artist - Song": "Artist - Song",
+		`Bing Crosby - text="It's Beginning To Look A Lot Like Christmas" song_spot="M" spotInstanceId="-1" length="00:02:44"`: "Bing Crosby - It's Beginning To Look A Lot Like Christmas",
+		`A - text="The "Best" Song" song_spot="M" TAID="0"`:                                                                    `A - The "Best" Song`,
+		` - text="Spot Block" song_spot="T" TAID="0"`:                                                                          "Spot Block",
+		` - text="" song_spot="T"`:                                                                                             "",
+		" - ":                                                                                                                  "",
+	} {
+		meta, _ := json.Marshal(map[string]string{"icy-title": sent})
+		if got := liveInfo(map[string]json.RawMessage{"metadata": meta})["song"]; got != want {
+			t.Errorf("%s: got %q, want %q", sent, got, want)
 		}
 	}
 }

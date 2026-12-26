@@ -101,3 +101,4 @@ systemctl --user status pipewire wireplumber
 ## Development
 
 `make test` runs the tests, and `make run` starts the server on this computer.
+Pick "Built-in speaker" in Settings to hear it there.

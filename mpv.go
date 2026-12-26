@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -171,6 +172,10 @@ func dialSocket(path string, exited <-chan struct{}) (net.Conn, error) {
 	}
 }
 
+// iHeart stations send data for their own player along with the title:
+// Bing Crosby - text="White Christmas" song_spot="M" length="00:02:44" ...
+var iHeartTitle = regexp.MustCompile(`^(.*?)text="(.*?)" song_spot=".*$`)
+
 // liveInfo turns mpv's properties into names and values for the page.
 // "song" is the current title, when the station sends one.
 func liveInfo(props map[string]json.RawMessage) map[string]string {
@@ -178,7 +183,7 @@ func liveInfo(props map[string]json.RawMessage) map[string]string {
 	var meta map[string]string
 	json.Unmarshal(props["metadata"], &meta)
 	for k, v := range meta {
-		if v = strings.TrimSpace(v); v != "" {
+		if v = strings.TrimSpace(decodeHTML(v)); v != "" {
 			info[strings.ToLower(k)] = v
 		}
 	}
@@ -189,7 +194,8 @@ func liveInfo(props map[string]json.RawMessage) map[string]string {
 			song = a + " - " + song
 		}
 	}
-	if song = strings.TrimSpace(song); strings.Trim(song, "- ") != "" {
+	song = strings.TrimSpace(iHeartTitle.ReplaceAllString(song, "$1$2"))
+	if song = strings.TrimPrefix(song, "- "); strings.Trim(song, "- ") != "" {
 		info["song"] = song
 	}
 	var s string
