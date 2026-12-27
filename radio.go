@@ -18,7 +18,6 @@ import (
 const (
 	randomAttempts = 5
 	historySize    = 50
-	recentSkip     = 20 // random avoids the last few stations you heard
 )
 
 // Status of the player.
@@ -53,6 +52,7 @@ type Saved struct {
 	Blocked   []Station `json:"blocked"`
 	History   []Played  `json:"history"`
 	Volume    int       `json:"volume"`
+	Where     string    `json:"where"` // see Filter
 	AllRadios bool      `json:"allRadios"`
 	Speaker   *Device   `json:"speaker"`
 }
@@ -61,7 +61,6 @@ type Saved struct {
 type Now struct {
 	Status    string            `json:"status"`
 	Station   *Station          `json:"station"`
-	Origin    string            `json:"origin"` // "turkey" or "world" after random, else ""
 	Message   string            `json:"message"`
 	MessageNo int               `json:"messageNo"` // grows, so that the page sees the same message twice
 	Live      map[string]string `json:"live"`
@@ -73,6 +72,7 @@ type Now struct {
 type Snapshot struct {
 	Now      Now       `json:"now"`
 	Saved    Saved     `json:"saved"`
+	Row      []Station `json:"row"` // see row.go
 	Stations int       `json:"stations"`
 	Updated  time.Time `json:"updated"`
 }
@@ -94,6 +94,9 @@ type Radio struct {
 	session    int
 	now        Now
 	saved      Saved
+	row        []rowEntry
+	at         int                  // place of now.Station in row
+	dead       map[string]time.Time // new stations that did not start
 	sleepTimer *time.Timer
 	saveTimer  *time.Timer
 	watchers   map[chan struct{}]bool
@@ -105,7 +108,8 @@ func NewRadio(path string, c *Catalog, s speakerControl, p streamPlayer) *Radio 
 	r := &Radio{
 		path: path, catalog: c, speaker: s, player: p, retryWait: 2 * time.Second,
 		now:      Now{Status: Stopped},
-		saved:    Saved{Volume: 60},
+		saved:    Saved{Volume: 60, Where: "both"},
+		dead:     map[string]time.Time{},
 		watchers: map[chan struct{}]bool{},
 	}
 	if err := r.load(); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -113,10 +117,8 @@ func NewRadio(path string, c *Catalog, s speakerControl, p streamPlayer) *Radio 
 		log.Printf("could not read %s, starting fresh and keeping it as %s.broken: %v", path, path, err)
 		os.Rename(path, path+".broken")
 	}
-	if len(r.saved.History) > 0 {
-		st := r.saved.History[0].Station
-		r.now.Station = &st
-	}
+	r.rowFromHistory()
+	r.arrange(rowAhead)
 	return r
 }
 
@@ -172,6 +174,7 @@ func (r *Radio) changedSaved() {
 func (r *Radio) CatalogChanged() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.arrange(rowAhead)
 	r.changed()
 }
 
@@ -191,46 +194,30 @@ func (r *Radio) SnapshotJSON() ([]byte, error) {
 	count, updated := r.catalog.Info()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return json.Marshal(Snapshot{Now: r.now, Saved: r.saved, Stations: count, Updated: updated})
+	row := make([]Station, len(r.row))
+	for i, e := range r.row {
+		row[i] = e.Station
+	}
+	return json.Marshal(Snapshot{Now: r.now, Saved: r.saved, Row: row, Stations: count, Updated: updated})
 }
 
 // --- starting and stopping ---
 
-// PlayID plays a station chosen by hand.
-func (r *Radio) PlayID(id string) error {
-	st, ok := r.find(id)
-	if !ok {
-		return errors.New("This station is not in the list any more.")
-	}
-	r.start("", &st)
-	return nil
-}
-
-// Random plays a random station from "turkey" or "world".
-func (r *Radio) Random(where string) error {
-	if where != "turkey" && where != "world" {
-		return errors.New("Random works for Turkey and World only.")
-	}
-	if n, _ := r.catalog.Info(); n == 0 {
-		return errors.New("The station list is still loading. Try again in a minute.")
-	}
-	r.start(where, nil)
-	return nil
-}
-
 // Resume plays the shown station again, or retries what failed.
 func (r *Radio) Resume() error {
-	r.mu.Lock()
-	n := r.now
-	r.mu.Unlock()
-	if n.Origin != "" && (n.Status == Failed || n.Station == nil) {
-		return r.Random(n.Origin)
+	if n, _ := r.catalog.Info(); n == 0 && r.state().Station == nil {
+		return errLoading
 	}
-	if n.Station == nil {
-		return errors.New("Pick a station first.")
-	}
-	r.start(n.Origin, n.Station)
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	r.startLocked(nil)
 	return nil
+}
+
+func (r *Radio) state() Now {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.now
 }
 
 func (r *Radio) Stop() {
@@ -261,26 +248,25 @@ func (r *Radio) endSession() {
 	}
 }
 
-func (r *Radio) start(origin string, st *Station) {
-	r.opMu.Lock()
-	defer r.opMu.Unlock()
-	r.startLocked(origin, st)
-}
-
-func (r *Radio) startLocked(origin string, st *Station) {
+// startLocked plays the current station of the row, after change has moved
+// things there. It needs opMu.
+func (r *Radio) startLocked(change func()) {
 	r.endSession()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	r.cancel, r.done = cancel, done
 	r.mu.Lock()
 	r.session++
-	r.now.Status, r.now.Station, r.now.Origin = Connecting, st, origin
-	r.now.Message, r.now.Live = "", nil
+	if change != nil {
+		change()
+	}
+	r.arrange(rowAhead)
+	r.now.Status, r.now.Message, r.now.Live = Connecting, "", nil
 	r.changed()
 	r.mu.Unlock()
 	go func() {
 		defer close(done)
-		r.run(ctx, origin, st)
+		r.run(ctx)
 	}()
 }
 
@@ -295,7 +281,7 @@ func (r *Radio) fail(ctx context.Context, message string) {
 	}
 }
 
-func (r *Radio) run(ctx context.Context, origin string, first *Station) {
+func (r *Radio) run(ctx context.Context) {
 	r.mu.Lock()
 	speaker := r.saved.Speaker
 	r.mu.Unlock()
@@ -314,19 +300,20 @@ func (r *Radio) run(ctx context.Context, origin string, first *Station) {
 		return
 	}
 
-	tried := map[string]bool{}
 	for attempt := 1; ; attempt++ {
-		st := first
-		first = nil
-		if st == nil {
-			pick, ok := r.pick(origin, tried)
-			if !ok {
-				r.fail(ctx, "There is no station left to pick from. Unblock some in Settings.")
-				return
-			}
-			st = &pick
+		r.mu.Lock()
+		if ctx.Err() != nil {
+			r.mu.Unlock()
+			return
 		}
-		tried[st.ID] = true
+		if r.at == len(r.row) {
+			r.mu.Unlock()
+			r.fail(ctx, "There is no station left to pick from. Unblock some in Settings.")
+			return
+		}
+		e := r.row[r.at]
+		r.mu.Unlock()
+		st := &e.Station
 		started := r.playStation(ctx, st, device)
 		if ctx.Err() != nil {
 			return
@@ -344,13 +331,20 @@ func (r *Radio) run(ctx context.Context, origin string, first *Station) {
 		case started:
 			r.fail(ctx, st.Name+" stopped sending.")
 			return
-		case origin == "":
+		case !e.random || e.heard:
 			r.fail(ctx, st.Name+" did not start. It may be offline.")
 			return
 		case attempt == randomAttempts:
 			r.fail(ctx, fmt.Sprintf("%d stations in a row did not start. Check the internet connection of the Pi.", randomAttempts))
 			return
 		}
+		r.mu.Lock()
+		if ctx.Err() == nil { // a new station that is dead: the next one takes its place
+			r.dead[st.ID] = time.Now()
+			r.row = slices.Delete(r.row, r.at, r.at+1)
+			r.arrange(rowAhead)
+		}
+		r.mu.Unlock()
 	}
 }
 
@@ -420,32 +414,13 @@ func (r *Radio) playStation(ctx context.Context, st *Station, device string) (ev
 
 // remember puts a station on top of the history. It needs mu.
 func (r *Radio) remember(st Station) {
+	if i := r.inRow(st.ID); i >= 0 {
+		r.row[i].heard = true
+	}
 	h := slices.DeleteFunc(slices.Clone(r.saved.History), func(p Played) bool { return p.Station.ID == st.ID })
 	h = slices.Insert(h, 0, Played{st, time.Now()})
 	r.saved.History = h[:min(len(h), historySize)]
 	r.changedSaved()
-}
-
-func (r *Radio) pick(where string, tried map[string]bool) (Station, bool) {
-	r.mu.Lock()
-	all := r.saved.AllRadios
-	blocked := map[string]bool{}
-	for _, s := range r.saved.Blocked {
-		// The list has some stations twice, so block the stream as well.
-		blocked[s.ID], blocked[s.StreamURL()] = true, true
-	}
-	recent := map[string]bool{}
-	for i, p := range r.saved.History {
-		if i < recentSkip {
-			recent[p.Station.ID] = true
-		}
-	}
-	r.mu.Unlock()
-	skip := func(s *Station) bool { return tried[s.ID] || blocked[s.ID] || blocked[s.StreamURL()] }
-	if st, ok := r.catalog.Random(where, all, func(s *Station) bool { return skip(s) || recent[s.ID] }); ok {
-		return st, true
-	}
-	return r.catalog.Random(where, all, skip)
 }
 
 // WatchSpeaker keeps the connection state fresh, and stops the radio when the
@@ -503,13 +478,6 @@ func (r *Radio) SetVolume(v int) {
 	defer r.mu.Unlock()
 	r.saved.Volume = max(0, min(100, v))
 	r.player.SetVolume(r.saved.Volume)
-	r.changedSaved()
-}
-
-func (r *Radio) SetAllRadios(all bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.saved.AllRadios = all
 	r.changedSaved()
 }
 
@@ -612,8 +580,8 @@ func (r *Radio) OrderFavorites(ids []string) {
 	r.changedSaved()
 }
 
-// Block keeps a station out of random. If random is playing it right now,
-// another random station follows.
+// Block keeps a station out of random. If the radio picked the one that is
+// playing right now, the next station of the row follows.
 func (r *Radio) Block(id string, on bool) error {
 	st, ok := r.find(id)
 	if !ok {
@@ -623,12 +591,17 @@ func (r *Radio) Block(id string, on bool) error {
 	defer r.opMu.Unlock()
 	r.mu.Lock()
 	r.saved.Blocked = toggle(r.saved.Blocked, st, on)
+	r.arrange(rowAhead)
 	r.changedSaved()
-	n := r.now
+	active := r.now.Status == Loading || r.now.Status == Playing || r.now.Status == Connecting
+	skip := on && active && r.at < len(r.row) && r.row[r.at].ID == id && r.row[r.at].random
 	r.mu.Unlock()
-	active := n.Status == Loading || n.Status == Playing || n.Status == Connecting
-	if on && active && n.Origin != "" && n.Station != nil && n.Station.ID == id {
-		r.startLocked(n.Origin, nil)
+	if skip {
+		r.startLocked(func() {
+			if i := r.inRow(id); i >= 0 && i == r.at {
+				r.row = slices.Delete(r.row, i, i+1)
+			}
+		})
 	}
 	return nil
 }
@@ -675,7 +648,7 @@ func (r *Radio) ChooseSpeaker(ctx context.Context, mac string) error {
 	n := r.now
 	r.mu.Unlock()
 	if changed && (n.Status == Loading || n.Status == Playing || n.Status == Connecting) {
-		r.startLocked(n.Origin, n.Station)
+		r.startLocked(nil)
 	}
 	return nil
 }

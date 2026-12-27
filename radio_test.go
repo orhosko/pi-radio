@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -77,7 +78,22 @@ func newTest(t *testing.T) (*Radio, *fakeSpeaker, *fakePlayer) {
 	return r, s, p
 }
 
-func (r *Radio) state() Now { r.mu.Lock(); defer r.mu.Unlock(); return r.now }
+// rowIDs is the row as the page shows it.
+func (r *Radio) rowIDs() (left []string, now string, right []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, e := range r.row {
+		switch {
+		case i < r.at:
+			left = append(left, e.ID)
+		case i > r.at:
+			right = append(right, e.ID)
+		default:
+			now = e.ID
+		}
+	}
+	return
+}
 
 // scenario runs with a fake clock, and stops the radio at the end.
 func scenario(t *testing.T, f func(t *testing.T, r *Radio, s *fakeSpeaker, p *fakePlayer)) {
@@ -92,7 +108,7 @@ func scenario(t *testing.T, f func(t *testing.T, r *Radio, s *fakeSpeaker, p *fa
 func TestRandomSkipsDeadStations(t *testing.T) {
 	scenario(t, func(t *testing.T, r *Radio, _ *fakeSpeaker, p *fakePlayer) {
 		p.dead = func(string) bool { return len(p.urls) < 4 }
-		if err := r.Random("turkey"); err != nil {
+		if err := r.SetFilter(Filter{Where: "turkey"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -113,7 +129,7 @@ func TestRandomSkipsDeadStations(t *testing.T) {
 func TestRandomGivesUpAfterFive(t *testing.T) {
 	scenario(t, func(t *testing.T, r *Radio, _ *fakeSpeaker, p *fakePlayer) {
 		p.dead = func(string) bool { return true }
-		r.Random("world")
+		r.SetFilter(Filter{Where: "world"})
 		synctest.Wait()
 		if n := r.state(); n.Status != Failed || len(p.urls) != 5 {
 			t.Fatalf("got %+v after %d tries", n, len(p.urls))
@@ -167,21 +183,131 @@ func TestBlock(t *testing.T) {
 		if n := r.state(); n.Station.ID != "TR-7" || n.Status != Playing || len(p.urls) != 1 {
 			t.Fatalf("got %+v", n)
 		}
-		// By random: another station from the same button.
-		r.Random("turkey")
+		// Picked by the radio: the next one in the row follows.
+		r.SetFilter(Filter{Where: "turkey"})
 		synctest.Wait()
 		first := r.state().Station.ID
+		_, _, right := r.rowIDs()
 		r.Block(first, true)
 		synctest.Wait()
-		if n := r.state(); n.Station.ID == first || n.Station.CountryCode != "TR" || n.Status != Playing {
+		if n := r.state(); n.Station.ID != right[0] || n.Station.CountryCode != "TR" || n.Status != Playing {
 			t.Fatalf("got %+v", n)
 		}
 		for range 500 {
-			if st, ok := r.pick("turkey", nil); !ok || st.ID == "TR-7" || st.ID == first {
+			r.mu.Lock()
+			st, ok := r.pick(nil)
+			r.mu.Unlock()
+			if !ok || st.ID == "TR-7" || st.ID == first {
 				t.Fatalf("picked %v %v", st.ID, ok)
 			}
 		}
 	})
+}
+
+func TestRow(t *testing.T) {
+	scenario(t, func(t *testing.T, r *Radio, _ *fakeSpeaker, p *fakePlayer) {
+		check := func(what, left, now string, right int) []string {
+			t.Helper()
+			synctest.Wait()
+			l, n, ahead := r.rowIDs()
+			st := r.state()
+			if strings.Join(l, " ") != left || n != now || len(ahead) < right || st.Station.ID != now || st.Status != Playing {
+				t.Fatalf("%s: got %v [%s] %v, %+v", what, l, n, ahead, st)
+			}
+			seen := map[string]bool{n: true}
+			for _, id := range append(l, ahead...) {
+				if seen[id] {
+					t.Fatalf("%s: %s is there twice", what, id)
+				}
+				seen[id] = true
+			}
+			return ahead
+		}
+		r.CatalogChanged()
+		_, first, ahead := r.rowIDs()
+		if first == "" || len(ahead) != rowAhead || r.state().Status != Stopped {
+			t.Fatalf("a fresh radio has %q and %v", first, ahead)
+		}
+		r.Resume()
+		ahead = check("play", "", first, rowAhead)
+
+		second := ahead[2]
+		r.GoTo(second)
+		ahead = check("scrolled past two", first, second, rowAhead)
+
+		r.PlayID("TR-7")
+		if got := check("from a list", first+" "+second, "TR-7", rowAhead); !slices.Contains(ahead, "TR-7") && got[0] != ahead[0] {
+			t.Fatalf("the new ones changed from %v to %v", ahead, got)
+		}
+
+		r.GoTo(first)
+		if got := check("back", "", first, rowAhead); got[0] != second || got[1] != "TR-7" {
+			t.Fatalf("after going back, the way forward is %v", got)
+		}
+		r.GoTo(second)
+		check("forward", first, second, rowAhead)
+
+		r.SetFilter(Filter{Where: "world"})
+		synctest.Wait()
+		now := r.state().Station
+		ahead = check("filter", first+" "+second+" TR-7", now.ID, rowAhead)
+		for _, id := range append(ahead, now.ID) {
+			if !strings.HasPrefix(id, "FR-") {
+				t.Fatalf("World brought %s", id)
+			}
+		}
+		played := len(p.urls)
+		r.SetFilter(Filter{Where: "world"})
+		synctest.Wait()
+		if len(p.urls) != played {
+			t.Fatal("the same filter started a station")
+		}
+
+		// A new station that is dead is replaced, one you heard is not.
+		p.dead = func(url string) bool {
+			return strings.HasSuffix(url, "/"+ahead[0]) || strings.HasSuffix(url, "/"+first)
+		}
+		r.GoTo(ahead[0])
+		check("dead", first+" "+second+" TR-7 "+now.ID, ahead[1], rowAhead)
+		r.GoTo(first)
+		synctest.Wait()
+		if n := r.state(); n.Status != Failed || n.Station.ID != first {
+			t.Fatalf("a dead station from before: %+v", n)
+		}
+
+		for range 9 {
+			r.More()
+		}
+		if _, _, right := r.rowIDs(); len(right) > rowMost {
+			t.Fatalf("%d stations ahead", len(right))
+		}
+	})
+}
+
+func TestRowAfterRestart(t *testing.T) {
+	r, s, p := newTest(t)
+	for i := range 30 {
+		r.remember(testStations(30)[2*i])
+	}
+	r.saved.Blocked = []Station{{ID: "TR-28", URL: "http://x/TR-28"}}
+	r.Flush()
+	left, now, right := NewRadio(r.path, r.catalog, s, p).rowIDs()
+	if now != "TR-29" || len(left) != rowBack-1 || left[len(left)-1] != "TR-27" || len(right) != rowAhead {
+		t.Fatalf("got %v [%s] %v", left, now, right)
+	}
+}
+
+func TestBothIsFair(t *testing.T) {
+	r, _, _ := newTest(t)
+	turkey := 0
+	for range 2000 {
+		if st, _ := r.pick(nil); st.CountryCode == "TR" {
+			turkey++
+		}
+	}
+	if turkey < 850 || turkey > 1150 {
+		t.Fatalf("%d of 2000 from Turkey", turkey)
+	}
 }
 
 func TestSleepTimer(t *testing.T) {
@@ -203,7 +329,7 @@ func TestSavedAcrossRestart(t *testing.T) {
 	r, s, p := newTest(t)
 	r.Favorite("TR-7", true)
 	r.SetVolume(33)
-	r.SetAllRadios(true)
+	r.saved.Where, r.saved.AllRadios = "world", true
 	if err := r.AddCustom("Mine", "file:///etc/passwd"); err == nil {
 		t.Fatal("took a file as a station")
 	}
@@ -212,7 +338,7 @@ func TestSavedAcrossRestart(t *testing.T) {
 	}
 	r.Flush()
 	again := NewRadio(r.path, r.catalog, s, p).saved
-	if len(again.Favorites) != 2 || again.Volume != 33 || !again.AllRadios || again.Speaker == nil {
+	if len(again.Favorites) != 2 || again.Volume != 33 || !again.AllRadios || again.Where != "world" || again.Speaker == nil {
 		t.Fatalf("got %+v", again)
 	}
 	os.WriteFile(r.path, []byte("{broken"), 0o644)

@@ -85,7 +85,7 @@ function nameRows() {
 function kindOfChange(old, next) {
   const inSettings = !$('#settings').hidden, ids = list => (list || []).map(x => (x.station || x).stationuuid).join();
   const id = next.now.station?.stationuuid;
-  if (!inSettings && id && id !== cardId) {
+  if (!inSettings && id && id !== cardId && !browsed) {
     const from = flying && flying.id === id && flying.logo;
     flying = null;
     const b = from && from.isConnected && from.getBoundingClientRect();
@@ -161,19 +161,17 @@ const active = () => ['connecting', 'loading', 'playing'].includes(state.now.sta
 function draw() {
   if (!state) return;
   const { now, saved } = state, st = now.station;
-  const place = now.origin === 'turkey' ? 'Turkey' : 'the world';
-  const name = st ? st.name : now.origin ? 'Random from ' + place : 'Nothing picked yet';
-  const song = { connecting: 'Connecting to the speaker…', loading: 'Starting…', playing: now.live?.song || 'Playing', error: 'Not playing', stopped: st ? 'Not playing' : 'Pick a station or press a random button' }[now.status];
+  const seen = browsed || st; // the station in the middle of the row
+  const name = seen ? seen.name : 'Nothing picked yet';
+  const song = browsed && browsed.stationuuid !== st?.stationuuid ? 'Stop here to play' : { connecting: 'Connecting to the speaker…', loading: 'Starting…', playing: now.live?.song || 'Playing', error: 'Not playing', stopped: st ? 'Not playing' : 'Pick a station' }[now.status];
   $('#name').textContent = $('#mini-name').textContent = name;
   $('#song').textContent = $('#mini-song').textContent = song;
-  $('#meta span').textContent = st && line(st.country, st.language, tags(st).slice(0, 4).join(', '), sound(st)) || 'Details';
-  $('#meta').hidden = !st;
-  // While random is still choosing, the old logo stays, to be dealt away.
-  if (st || !active()) {
-    cardId = st?.stationuuid;
-    fillLogo($('#logo'), st);
-    fillLogo($('#mini-logo'), st);
-  }
+  $('#meta span').textContent = seen && line(seen.country, seen.language, tags(seen).slice(0, 4).join(', '), sound(seen)) || 'Details';
+  $('#meta').hidden = !seen;
+  $('#player').classList.toggle('browsing', !!browsed);
+  if (!browsed) cardId = st?.stationuuid;
+  fillLogo($('#mini-logo'), st);
+  drawStrip();
   if (now.message && messageNo !== undefined && now.messageNo !== messageNo) toast(now.message);
   messageNo = now.messageNo;
 
@@ -188,17 +186,14 @@ function draw() {
     b.ariaLabel = label;
     b.replaceChildren(icon(active() ? 'stop' : 'play'), ...(b.classList.contains('round') ? [] : [label]));
   }
-  $('#fav').disabled = $('#block').disabled = !st;
-  $('#fav').className = 'soft' + (st && isFav(st.stationuuid) ? ' on' : '');
-  $('#fav').ariaPressed = !!(st && isFav(st.stationuuid));
-  $('#block span').textContent = st && isBlocked(st.stationuuid) ? 'Unblock' : 'Don’t recommend';
+  $('#fav').disabled = $('#block').disabled = !seen;
+  $('#fav').className = 'soft' + (seen && isFav(seen.stationuuid) ? ' on' : '');
+  $('#fav').ariaPressed = !!(seen && isFav(seen.stationuuid));
+  const blocked = seen && isBlocked(seen.stationuuid);
+  $('#block').className = blocked ? 'soft blocked' : 'soft';
+  $('#block').ariaLabel = $('#block span').textContent = blocked ? 'Unblock' : 'Don’t recommend';
   if (!dragging) showVolume(saved.volume);
-  for (const [id, on] of [['#popular', !saved.allRadios], ['#all', saved.allRadios]]) {
-    $(id).className = on ? 'plain on' : 'plain';
-    $(id).ariaPressed = on;
-  }
-  $('#mode-open').className = saved.allRadios ? 'on' : '';
-  $('#mode-open').ariaLabel = 'Random picks from: ' + (saved.allRadios ? 'All radios' : 'Popular');
+  drawFilter();
   drawDetails();
 
   if (!sorting) list('favorites', saved.favorites, () => saved.favorites?.length ? saved.favorites.map(sortable)
@@ -294,16 +289,176 @@ async function loadDevices() {
   if (state) drawDevices();
 }
 
+// --- the row of logos ---
+
+// The station in the middle plays. While you scroll, the texts below follow
+// the logo in the middle, and the station you stop on is sent to the Pi.
+const strip = $('#strip'), slot = 90; // same as .card in style.css
+let browsed = null; // the station in the middle while it is not the one that plays
+let touching = false, settling = null, askedMore = 0;
+// True while someone scrolls. The row snaps to the logos only then: the browser
+// would else move it by itself whenever the logos in it change.
+let byHand = false;
+function setByHand(on) {
+  byHand = on;
+  strip.classList.toggle('snap', on);
+}
+const cards = () => [...strip.children].filter(c => !c.classList.contains('gone'));
+
+function card(st) {
+  const logo = el('span', { className: 'logo big' });
+  fillLogo(logo, st);
+  const b = el('button', { className: 'plain card', ariaLabel: st.name, tabIndex: -1 }, logo);
+  b.station = st;
+  b.onclick = () => glide(cards().indexOf(b));
+  return b;
+}
+function glide(i) {
+  setByHand(true);
+  strip.scrollTo({ left: i * slot, behavior: lessMotion.matches ? 'auto' : 'smooth' });
+}
+function drawStrip() {
+  const row = state.row || [], id = state.now.station?.stationuuid, old = cards();
+  if (browsed || touching) {
+    // Never move the row under the finger; only what comes at its end is safe.
+    if (old.every((c, i) => c.station.stationuuid === row[i]?.stationuuid)) strip.append(...row.slice(old.length).map(card));
+    return;
+  }
+  setByHand(false);
+  const have = new Map(old.map(c => [c.station.stationuuid, c]));
+  const next = row.map(st => have.get(st.stationuuid) || card(st));
+  if (next.length !== old.length || next.some((c, i) => c !== old[i])) strip.replaceChildren(...next);
+  askedMore = 0;
+  for (const c of next) c.classList.toggle('now', c.station.stationuuid === id);
+  centerStrip();
+}
+// Puts the playing station in the middle, without any movement.
+function centerStrip() {
+  const i = cards().findIndex(c => c.classList.contains('now'));
+  if (i < 0 || !strip.clientWidth || browsed || touching) return;
+  setByHand(false);
+  strip.scrollTo({ left: i * slot, behavior: 'instant' });
+  shapeStrip();
+}
+// When the playing station changes by itself, such as after a new filter, the
+// row rolls on to it: logos that stay slide to their new place, those that left
+// the row drop away, and new ones come in from the right, one after another.
+// Only moving, scaling and fading, which phones do smoothly.
+const canRoll = () => tab === 'favorites' && !document.body.classList.contains('mini') && strip.clientWidth > 0 && !touching
+  && !document.hidden && !lessMotion.matches && !running && !sorting;
+function roll() {
+  const before = new Map(cards().map(c => [c, { x: c.getBoundingClientRect().left, transform: c.firstChild.style.transform, opacity: c.firstChild.style.opacity }]));
+  draw();
+  const all = cards(), middle = all.findIndex(c => c.classList.contains('now'));
+  const box = strip.getBoundingClientRect(), move = { duration: 520, easing: 'cubic-bezier(.3, .7, .2, 1)', fill: 'backwards' };
+  const seen = x => x > box.left - 130 && x < box.right + 40;
+  all.forEach((c, i) => {
+    const x = c.getBoundingClientRect().left, was = before.get(c), logo = c.firstChild;
+    if (!was) {
+      if (seen(x)) c.animate({ transform: [`translateX(${box.width * .7}px)`, 'none'], opacity: [0, 1] }, { ...move, delay: Math.max(0, i - middle) * 70 });
+    } else if (was.x !== x && (seen(x) || seen(was.x))) {
+      c.animate({ transform: [`translateX(${was.x - x}px)`, 'none'] }, move);
+      if (was.transform && logo.style.transform) logo.animate({ transform: [was.transform, logo.style.transform], opacity: [was.opacity, logo.style.opacity] }, move);
+    }
+  });
+  for (const [c, was] of before) {
+    if (c.isConnected || !seen(was.x)) continue;
+    c.classList.remove('now');
+    c.classList.add('gone');
+    c.style.left = was.x - box.left + strip.scrollLeft + 'px';
+    strip.append(c);
+    c.animate({ transform: ['none', 'translateY(26px) scale(.8)'], opacity: [1, 0] }, { duration: 240, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {}).then(() => c.remove());
+  }
+  for (const e of [$('#name'), $('#song'), $('#meta')]) e.animate({ transform: ['translateY(10px)', 'none'], opacity: [0, 1] }, { ...move, duration: 380, delay: 100 });
+}
+// The logo in the middle is large, the others are small and make room for it.
+function shapeStrip() {
+  const middle = strip.scrollLeft / slot;
+  cards().forEach((c, i) => {
+    const d = i - middle, near = Math.min(1, Math.abs(d));
+    if (Math.abs(d) > 8) return;
+    c.firstChild.style.transform = `translateX(${Math.sign(d) * near * 26}px) scale(${1 - .4 * near})`;
+    c.firstChild.style.opacity = 1 - .35 * near - .2 * Math.max(0, Math.min(1, Math.abs(d) - 1));
+  });
+}
+strip.addEventListener('scroll', () => {
+  if (!state || !strip.clientWidth) return;
+  if (!byHand) {
+    const i = cards().findIndex(c => c.classList.contains('now'));
+    if (Math.abs(strip.scrollLeft - i * slot) > 1) centerStrip();
+    return;
+  }
+  shapeStrip();
+  const all = cards(), i = Math.max(0, Math.min(all.length - 1, Math.round(strip.scrollLeft / slot)));
+  const st = all[i]?.station;
+  if (!st) return;
+  if (st !== browsed) { browsed = st; draw(); }
+  if (i > all.length - 7 && askedMore !== all.length) { askedMore = all.length; send('more'); }
+  settle();
+}, { passive: true });
+function settle() {
+  clearTimeout(settling);
+  if (!touching && !browsed && state) draw(); // what arrived under the finger
+  settling = touching || !browsed ? null : setTimeout(async () => {
+    settling = null;
+    const st = browsed, id = st.stationuuid;
+    if (id !== state.now.station?.stationuuid) {
+      cardId = id;
+      await send('row', { id });
+      await new Promise(done => setTimeout(done, 300)); // the news arrives apart from the answer
+    }
+    if (browsed !== st || settling || touching) return; // scrolled on
+    browsed = null;
+    draw();
+  }, 450);
+}
+for (const e of ['pointerdown', 'wheel']) strip.addEventListener(e, () => setByHand(true), { passive: true });
+strip.addEventListener('touchstart', () => { touching = true; setByHand(true); clearTimeout(settling); }, { passive: true });
+for (const e of ['touchend', 'touchcancel']) strip.addEventListener(e, m => { touching = m.touches.length > 0; settle(); }, { passive: true });
+strip.onkeydown = e => {
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  glide(Math.round(strip.scrollLeft / slot) + step);
+};
+
 // --- controls ---
 
 for (const b of $$('.toggle')) b.onclick = () => state && send(active() ? 'stop' : 'resume');
-$('#fav').onclick = () => { const id = state.now.station.stationuuid; send('favorite', { id, on: !isFav(id) }); };
-$('#block').onclick = () => { const id = state.now.station.stationuuid; send('block', { id, on: !isBlocked(id) }); };
-$('#mode-open').onclick = () => $('#mode').showModal();
+$('#fav').onclick = () => { const id = (browsed || state.now.station).stationuuid; send('favorite', { id, on: !isFav(id) }); };
+$('#block').onclick = () => { const id = (browsed || state.now.station).stationuuid; send('block', { id, on: !isBlocked(id) }); };
+
+// The filter is sent when its sheet closes, so that changing both parts of it
+// starts one new station, not two.
+let filter = null; // what is chosen while the sheet is open
+function drawFilter() {
+  const { where, all } = filter || { where: state.saved.where, all: state.saved.allRadios };
+  for (const b of $$('[data-where]')) {
+    b.className = b.dataset.where === where ? 'on' : '';
+    b.ariaPressed = b.dataset.where === where;
+  }
+  for (const [id, on] of [['#popular', !all], ['#all', all]]) {
+    $(id).className = on ? 'plain on' : 'plain';
+    $(id).ariaPressed = on;
+  }
+  $('#mode-open').ariaLabel = `New stations from: ${{ turkey: 'Turkey', world: 'World', both: 'Turkey and the world' }[where]}, ${all ? 'all radios' : 'popular'}`;
+}
+$('#mode-open').onclick = () => {
+  if (!state) return;
+  filter = { where: state.saved.where, all: state.saved.allRadios };
+  drawFilter();
+  $('#mode').showModal();
+};
 $('#mode').onclick = e => { if (e.target === e.currentTarget) e.target.close(); }; // a tap beside the sheet
-$('#popular').onclick = () => { send('mode', { on: false }); $('#mode').close(); };
-$('#all').onclick = () => { send('mode', { on: true }); $('#mode').close(); };
-for (const b of $$('[data-where]')) b.onclick = () => send('random', { where: b.dataset.where });
+$('#mode-done').onclick = () => $('#mode').close();
+$('#mode').onclose = () => {
+  const { where, all } = filter;
+  filter = null;
+  if (where !== state.saved.where || all !== state.saved.allRadios) send('filter', { where, all });
+};
+$('#popular').onclick = () => { filter.all = false; drawFilter(); };
+$('#all').onclick = () => { filter.all = true; drawFilter(); };
+for (const b of $$('[data-where]')) b.onclick = () => { filter.where = b.dataset.where; drawFilter(); };
 $('#sleep-pick').onchange = e => { if (e.target.value !== '') send('sleep', { minutes: +e.target.value }); e.target.value = ''; };
 setInterval(drawSleep, 10000);
 
@@ -444,7 +599,7 @@ function goToTab(name) {
 function places() {
   const small = document.body.classList.contains('mini');
   const at = s => $(s).getBoundingClientRect();
-  return { art: at(small ? '#mini-logo' : '#logo'), volume: at((small ? '#mini' : '#player') + ' .volume'), lower: at('#random'), ink: at('#ink') };
+  return { art: at(small ? '#mini-logo' : $('#strip .now') ? '#strip .now .logo' : '#strip'), volume: at((small ? '#mini' : '#player') + ' .volume'), lower: at('nav'), ink: at('#ink') };
 }
 function openTab(name) {
   tab = name;
@@ -453,6 +608,7 @@ function openTab(name) {
   for (const s of $$('main > section')) s.hidden = s.id !== tab;
   if (tab === 'search' && state) drawResults();
   $('#player').hidden = tab !== 'favorites';
+  centerStrip(); // a hidden row forgets its place
   scrollTo(0, 0);
   layout();
 }
@@ -479,6 +635,7 @@ function showSettings() {
     $('#settings').hidden = !open;
     document.body.classList.toggle('settings', open);
     scrollTo(0, open ? 0 : scrollBefore);
+    centerStrip();
     layout();
   };
   if (swiped) show(); // the browser has already slid the page itself
@@ -505,7 +662,8 @@ events.onmessage = e => {
   state = JSON.parse(e.data);
   if (waiting) { missed = true; return; } // the transition about to start draws it
   const kind = old && !sorting && kindOfChange(old, state);
-  if (kind) transition(kind, draw);
+  if (kind === 'deal' && canRoll()) roll();
+  else if (kind) transition(kind, draw);
   else draw();
 };
 const lost = 'No connection to the Pi. Trying again…';

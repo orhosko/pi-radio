@@ -17,7 +17,6 @@
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14A8.5 8.5 0 1 1 10 4a7 7 0 0 0 10 10z"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></symbol>
-  <symbol id="i-random" viewBox="0 0 24 24"><path d="M4 7h3l10 10h3M4 17h3l3-3M14 10l3-3h3M18 5l2 2-2 2M18 15l2 2-2 2"/></symbol>
   <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M17 9a4 4 0 0 1 0 6"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -53,26 +52,19 @@
       <button id="settings-open" class="plain" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
     </span>
   </div>
-  <div class="logo big" id="logo"></div>
+  <div id="strip" role="group" aria-label="Stations" tabindex="0"></div>
   <h1 id="name"></h1>
   <p id="song"></p>
   <button id="meta" class="plain" aria-expanded="false" aria-controls="details"><span></span><svg><use href="#i-down"/></svg></button>
   <div class="row acts">
     <button class="main toggle grow"></button>
-    <button id="fav" class="soft" aria-label="Favorite"><svg><use href="#i-heart"/></svg></button>
     <button id="block" class="soft"><svg><use href="#i-ban"/></svg><span></span></button>
+    <button id="fav" class="soft" aria-label="Favorite"><svg><use href="#i-heart"/></svg></button>
+    <button id="mode-open" class="soft" aria-haspopup="dialog"><svg><use href="#i-filter"/></svg></button>
   </div>
   <label class="row volume"><svg><use href="#i-volume"/></svg><input type="range" min="0" max="100" aria-label="Volume"><output></output></label>
   <dl id="details" hidden></dl>
 </header>
-
-<section id="random">
-  <div class="row two">
-    <button data-where="turkey"><svg><use href="#i-random"/></svg>Turkey</button>
-    <button data-where="world"><svg><use href="#i-random"/></svg>World</button>
-    <button id="mode-open" aria-haspopup="dialog"><svg><use href="#i-filter"/></svg></button>
-  </div>
-</section>
 
 <nav>
   <button data-tab="favorites">Favorites</button><button data-tab="search">Search</button>
@@ -104,9 +96,13 @@
 </section>
 
 <dialog id="mode" aria-labelledby="mode-title">
-  <h2 id="mode-title">Random picks from</h2>
+  <h2 id="mode-title">New stations from</h2>
+  <div class="row where">
+    <button data-where="turkey">Turkey</button><button data-where="world">World</button><button data-where="both">Both</button>
+  </div>
   <button id="popular" class="plain"><span class="grow"><b>Popular</b><small>Stations many people listen to</small></span><svg><use href="#i-check"/></svg></button>
   <button id="all" class="plain"><span class="grow"><b>All radios</b><small>Every working station, with more surprises</small></span><svg><use href="#i-check"/></svg></button>
+  <button id="mode-done" class="main">Done</button>
 </dialog>
 <div id="toast" role="alert" hidden></div>
 <script src="app.js"></script>

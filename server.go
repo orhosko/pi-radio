@@ -18,6 +18,7 @@ type command struct {
 	IDs     []string `json:"ids"`
 	On      bool     `json:"on"`
 	Where   string   `json:"where"`
+	All     bool     `json:"all"`
 	Volume  int      `json:"volume"`
 	Minutes int      `json:"minutes"`
 	Name    string   `json:"name"`
@@ -60,11 +61,12 @@ func newServer(r *Radio) http.Handler {
 		})
 	}
 	post("play", func(_ *http.Request, c command) error { return r.PlayID(c.ID) })
-	post("random", func(_ *http.Request, c command) error { return r.Random(c.Where) })
+	post("row", func(_ *http.Request, c command) error { return r.GoTo(c.ID) })
+	post("more", func(*http.Request, command) error { r.More(); return nil })
+	post("filter", func(_ *http.Request, c command) error { return r.SetFilter(Filter{c.Where, c.All}) })
 	post("resume", func(*http.Request, command) error { return r.Resume() })
 	post("stop", func(*http.Request, command) error { r.Stop(); return nil })
 	post("volume", func(_ *http.Request, c command) error { r.SetVolume(c.Volume); return nil })
-	post("mode", func(_ *http.Request, c command) error { r.SetAllRadios(c.On); return nil })
 	post("sleep", func(_ *http.Request, c command) error { return r.Sleep(c.Minutes) })
 	post("favorite", func(_ *http.Request, c command) error { return r.Favorite(c.ID, c.On) })
 	post("order", func(_ *http.Request, c command) error { r.OrderFavorites(c.IDs); return nil })

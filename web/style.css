@@ -42,7 +42,19 @@ b { display: block; }
 
 .logo { position: relative; display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 9px; overflow: hidden; background: var(--pink); color: #5a1239; font-weight: 800; font-size: 14px; }
 .logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; opacity: 0; transition: opacity .25s; }
-.logo.big { width: 150px; height: 150px; margin: 6px auto 14px; border-radius: 26px; font-size: 44px; box-shadow: 0 14px 30px #0006; transition: box-shadow .2s; }
+.logo.big { width: 130px; height: 130px; border-radius: 24px; font-size: 40px; box-shadow: 0 14px 30px #0006; transition: box-shadow .2s; }
+
+/* The row of logos. Each has a slot of 90 px, as app.js knows, and it sets how
+   far a logo moves and shrinks away from the middle. */
+#strip { position: relative; display: flex; margin: 0 calc(-1 * var(--side)) -18px; padding: 8px calc(50% - 45px + var(--side)) 34px; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; min-height: 172px; }
+#strip.snap { scroll-snap-type: x mandatory; }
+#strip::-webkit-scrollbar { display: none; }
+#strip:focus-visible { outline-offset: -4px; }
+.card { flex: none; width: 90px; height: 130px; justify-content: center; scroll-snap-align: center; overflow: visible; }
+.card .logo { will-change: transform; }
+.card.now { position: relative; z-index: 1; }
+.card.gone { position: absolute; top: 8px; scroll-snap-align: none; pointer-events: none; }
+.browsing #name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 #player { padding: calc(6px + env(safe-area-inset-top)) var(--side) 6px; background: linear-gradient(var(--top), var(--bg)); text-align: center; }
 .bar { justify-content: space-between; font-size: 14px; }
@@ -60,6 +72,13 @@ h1 { font-size: 27px; line-height: 1.1; font-weight: 800; letter-spacing: -.02em
 #meta[aria-expanded=true] svg { transform: rotate(180deg); }
 .acts { gap: 8px; margin-top: 6px; }
 .acts button { font-size: 15px; padding: 0 13px; }
+#mode-open { flex: none; }
+/* Too narrow for all four buttons with their words. */
+@media (max-width: 429px) {
+  #block:not(.blocked) span { display: none; }
+  #block:not(.blocked)::after { content: "Block"; }
+}
+@media (max-width: 349px) { #block:not(.blocked)::after { content: none; } }
 #fav.on svg, .heart.on svg { fill: currentColor; }
 .volume { margin-top: 8px; font-size: 14px; min-height: 44px; }
 .volume output { width: 2em; text-align: right; font-variant-numeric: tabular-nums; }
@@ -82,10 +101,6 @@ body.settings > :not(#settings, #toast) { display: none !important; }
 .round { width: 48px; padding: 0; flex: none; }
 body.compact { padding-top: calc(112px + env(safe-area-inset-top)); }
 
-#random { padding: 12px var(--side); }
-.two button { flex: 1; min-height: 58px; font-size: 18px; font-weight: 700; }
-#mode-open { flex: none; width: 58px; padding: 0; border-radius: 50%; }
-#mode-open.on { background: var(--pink); color: var(--on-pink); }
 dialog { position: fixed; inset: auto 0 0; width: 100%; max-width: 560px; margin: 0 auto; border: 0; border-radius: 26px 26px 0 0; padding: 4px 0 calc(16px + env(safe-area-inset-bottom)); background: #38202f; color: var(--ink); }
 dialog { translate: 0 100%; transition: translate .28s var(--ease), display .28s allow-discrete, overlay .28s allow-discrete; }
 dialog[open] { translate: 0 0; }
@@ -96,11 +111,15 @@ dialog[open]::backdrop { opacity: 1; }
   dialog[open]::backdrop { opacity: 0; }
 }
 dialog .plain { width: 100%; min-height: 64px; padding: 0 var(--side); border-radius: 0; }
+.where { padding: 6px var(--side) 10px; gap: 8px; }
+.where button { flex: 1; }
+.where .on { background: var(--pink); color: var(--on-pink); }
+#mode-done { width: calc(100% - 2 * var(--side)); margin: 12px var(--side) 0; }
 dialog button svg { visibility: hidden; color: var(--pink); }
 dialog .on svg { visibility: visible; }
 dialog .on b { color: var(--pink); }
 
-nav { position: relative; display: flex; padding: 0 8px; border-bottom: 1px solid var(--line); }
+nav { position: relative; display: flex; padding: 4px 8px 0; border-bottom: 1px solid var(--line); }
 nav button { flex: 1; padding: 0 2px; background: none; border-radius: 0; font-size: 15px; color: var(--dim); }
 nav .on { color: var(--ink); }
 #ink { position: absolute; bottom: 0; height: 3px; width: calc((100% - 16px) / 3); left: calc(8px + var(--tab, 0) * (100% - 16px) / 3); background: var(--pink); }
@@ -137,9 +156,9 @@ body:not(.compact) #mini { animation: drop .2s var(--ease); }
 @keyframes drop { from { translate: 0 -100%; } }
 
 /* The parts both players share. body.mini means the small one is showing. */
-[data-vt=tab] body:not(.mini) #logo, [data-vt=tab] body.mini #mini-logo,
-[data-vt=deal] body:not(.mini) #logo, [data-vt=deal] body.mini #mini-logo,
-[data-vt=fly].vt-new body:not(.mini) #logo, [data-vt=fly].vt-new body.mini #mini-logo { view-transition-name: art; }
+[data-vt=tab] body:not(.mini) #strip .now .logo, [data-vt=tab] body.mini #mini-logo,
+[data-vt=deal] body:not(.mini) #strip .now .logo, [data-vt=deal] body.mini #mini-logo,
+[data-vt=fly].vt-new body:not(.mini) #strip .now .logo, [data-vt=fly].vt-new body.mini #mini-logo { view-transition-name: art; }
 :is([data-vt=deal], [data-vt=fly]) :is(body:not(.mini) #name, body.mini #mini-name) { view-transition-name: title; }
 :is([data-vt=tab], [data-vt=deal], [data-vt=fly]) :is(body:not(.mini) #player .volume, body.mini #mini .volume) { view-transition-name: volume; }
 [data-vt=tab] :is(body:not(.mini) #player, body.mini #mini) { view-transition-name: panel; }
@@ -148,7 +167,6 @@ body:not(.compact) #mini { animation: drop .2s var(--ease); }
 [data-vt=tab] :is(#mini, .logo.big) { box-shadow: none; transition: none; }
 :is([data-vt=deal], [data-vt=fly]) #player .acts { view-transition-name: acts; }
 [data-vt=list] #player { view-transition-name: player; }
-:is([data-vt=tab], [data-vt=details], [data-vt=deal], [data-vt=fly], [data-vt=list]) #random { view-transition-name: random; }
 :is([data-vt=tab], [data-vt=details], [data-vt=deal], [data-vt=fly], [data-vt=list]) nav { view-transition-name: tabs; }
 :is([data-vt=tab], [data-vt=details], [data-vt=deal], [data-vt=fly]) main { view-transition-name: content; }
 [data-vt=tab] main { min-height: 100vh; } /* a short list must cover the player as well */
@@ -157,7 +175,7 @@ body:not(.compact) #mini { animation: drop .2s var(--ease); }
 
 ::view-transition { pointer-events: none; } /* taps still work meanwhile */
 ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: .34s; animation-timing-function: var(--move); }
-::view-transition-group(random), ::view-transition-group(tabs) { z-index: 1; }
+::view-transition-group(tabs) { z-index: 1; }
 ::view-transition-group(bar) { z-index: 2; }
 ::view-transition-group(title), ::view-transition-group(volume), ::view-transition-group(ink) { z-index: 3; }
 ::view-transition-group(art) { z-index: 4; }
@@ -170,12 +188,12 @@ body:not(.compact) #mini { animation: drop .2s var(--ease); }
 [data-vt=tab]::view-transition-group(*) { animation: none; }
 [data-vt=tab]::view-transition-image-pair(*) { isolation: auto; }
 [data-vt=tab]::view-transition-old(*), [data-vt=tab]::view-transition-new(*) { mix-blend-mode: normal; animation-name: none; }
-[data-vt=tab]::view-transition-old(root), [data-vt=tab]::view-transition-old(volume), [data-vt=tab]::view-transition-old(random),
+[data-vt=tab]::view-transition-old(root), [data-vt=tab]::view-transition-old(volume),
 [data-vt=tab]::view-transition-old(tabs), [data-vt=tab]::view-transition-old(ink) { display: none; }
 [data-vt=tab]::view-transition-old(panel), [data-vt=tab]::view-transition-old(art) { z-index: 1; animation: vanish .2s linear both; }
 [data-vt=tab]::view-transition-group(content) { overflow: visible; z-index: 1; }
 [data-vt=tab]::view-transition-group(panel) { min-height: 100vh; background: var(--top); } /* one color down to the sheet */
-[data-vt=tab]::view-transition-image-pair(random), [data-vt=tab]::view-transition-image-pair(tabs), [data-vt=tab]::view-transition-image-pair(content) { background: var(--bg); animation: lower .34s var(--move) both; }
+[data-vt=tab]::view-transition-image-pair(tabs), [data-vt=tab]::view-transition-image-pair(content) { background: var(--bg); animation: lower .34s var(--move) both; }
 [data-vt=tab]::view-transition-image-pair(content) { overflow: clip; }
 [data-vt=tab]::view-transition-image-pair(tabs) { box-shadow: 0 24px var(--bg); } /* the gap above the list */
 [data-vt=tab]::view-transition-image-pair(volume) { animation: volume .34s var(--move) both; }
@@ -199,7 +217,8 @@ body:not(.compact) #mini { animation: drop .2s var(--ease); }
 /* A tapped logo flies to the player. */
 [data-vt=fly]::view-transition-group(art) { animation-duration: .5s; }
 
-/* Random deals a new card. */
+/* The small player deals the next station as a new card. The row rolls instead,
+   see roll in app.js. */
 [data-vt=deal]::view-transition-old(art) { animation: deal-out .3s ease-in both; }
 [data-vt=deal]::view-transition-new(art) { animation: deal-in .45s var(--ease) .12s both; }
 @keyframes deal-out { to { translate: -130% 12%; rotate: -24deg; opacity: 0; } }
