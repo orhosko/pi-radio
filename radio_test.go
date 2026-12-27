@@ -319,11 +319,16 @@ func TestSongTitle(t *testing.T) {
 		"Lady (Lyrics)Radyo G&ouml;k&ccedil;eada":  "Lady (Lyrics)Radyo Gökçeada",
 		"Guns N&amp;#039; Roses &amp; R&B &copy=1": "Guns N' Roses & R&B &copy=1",
 		"Artist - Song": "Artist - Song",
-		`Bing Crosby - text="It's Beginning To Look A Lot Like Christmas" song_spot="M" spotInstanceId="-1" length="00:02:44"`: "Bing Crosby - It's Beginning To Look A Lot Like Christmas",
-		`A - text="The "Best" Song" song_spot="M" TAID="0"`:                                                                    `A - The "Best" Song`,
-		` - text="Spot Block" song_spot="T" TAID="0"`:                                                                          "Spot Block",
-		` - text="" song_spot="T"`:                                                                                             "",
-		" - ":                                                                                                                  "",
+		`Bing Crosby - text="It's Beginning To Look A Lot Like Christmas" song_spot="M" spotInstanceId="-1" length="00:02:44"`:       "Bing Crosby - It's Beginning To Look A Lot Like Christmas",
+		`A - text="The "Best" Song" song_spot="M" TAID="0"`:                                                                          `A - The "Best" Song`,
+		` - text="Spot Block" song_spot="T" TAID="0"`:                                                                                "",
+		` - text="" song_spot="T"`:                                                                                                   "",
+		`title="Stateside",artist="PINK PANTHERESS / ZARA LARSSON",url="song_spot="F" MediaBaseId="0" length="00:03:03" unsID="-1""`: "PINK PANTHERESS / ZARA LARSSON - Stateside",
+		`title="Spot Block",artist="",url="song_spot="T" TAID="0""`:                                                                  "",
+		`title="",artist="",url="song_spot="T""`:                                                                                     "",
+		`text="Spot Block End" amgTrackId="9876543" length="00:00:00"`:                                                               "",
+		`A - text="Song" amgTrackId="1" length="00:00:00"`:                                                                           "A - Song",
+		" - ": "",
 	} {
 		meta, _ := json.Marshal(map[string]string{"icy-title": sent})
 		if got := liveInfo(map[string]json.RawMessage{"metadata": meta})["song"]; got != want {

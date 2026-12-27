@@ -143,6 +143,8 @@ body:not(.compact) #mini { animation: drop .2s var(--ease); }
 :is([data-vt=deal], [data-vt=fly]) :is(body:not(.mini) #name, body.mini #mini-name) { view-transition-name: title; }
 :is([data-vt=tab], [data-vt=deal], [data-vt=fly]) :is(body:not(.mini) #player .volume, body.mini #mini .volume) { view-transition-name: volume; }
 [data-vt=tab] :is(body:not(.mini) #player, body.mini #mini) { view-transition-name: panel; }
+/* The small player stays on top of a scrolled list. */
+:is([data-vt=details], [data-vt=deal], [data-vt=fly], [data-vt=list]) body.mini #mini { view-transition-name: bar; }
 [data-vt=tab] :is(#mini, .logo.big) { box-shadow: none; transition: none; }
 :is([data-vt=deal], [data-vt=fly]) #player .acts { view-transition-name: acts; }
 [data-vt=list] #player { view-transition-name: player; }
@@ -156,6 +158,7 @@ body:not(.compact) #mini { animation: drop .2s var(--ease); }
 ::view-transition { pointer-events: none; } /* taps still work meanwhile */
 ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: .34s; animation-timing-function: var(--move); }
 ::view-transition-group(random), ::view-transition-group(tabs) { z-index: 1; }
+::view-transition-group(bar) { z-index: 2; }
 ::view-transition-group(title), ::view-transition-group(volume), ::view-transition-group(ink) { z-index: 3; }
 ::view-transition-group(art) { z-index: 4; }
 
